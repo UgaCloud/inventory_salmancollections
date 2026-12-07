@@ -42,7 +42,7 @@ DATABASES = {
         'ENGINE': 'django.db.backends.mysql',
         'NAME': 'salmvbej_inventory',
         'USER': 'salmvbej_user',
-        'PASSWORD': '_nNJnt+0JT5sO[Wb',
+        'PASSWORD': config('DB_PASSWORD'),
         'HOST': 'localhost',
         'PORT': '3306',
     }
