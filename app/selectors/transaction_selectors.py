@@ -11,7 +11,7 @@ from datetime import timedelta
 
 
 def get_order_statistics(days=7, user=None):
-    today = timezone.now().date()
+    today = timezone.localdate()
     start_date = today - timedelta(days=days-1)
     qs = Sales.objects.filter(
         sale_date__range=(start_date, today),
@@ -140,7 +140,8 @@ def get_total_payments_received(user=None):
     qs = Sales.objects.filter(sale_date=today, is_cancelled=False) 
     if user:
         qs = qs.filter(recorded_by=user)
-    return qs.aggregate(total=Sum("amount_received"))["total"] or 0
+    # amount_paid, not amount_received: the cash handed over includes change
+    return qs.aggregate(total=Sum("amount_paid"))["total"] or 0
 
 
 def get_todays_outstanding_balances(user=None):
@@ -176,14 +177,14 @@ def get_todays_partially_paid_sales(user=None):
     qs = Sales.objects.filter(
         sale_date=today,
         balance__gt=0,
-        amount_received__gt=0,
+        amount_paid__gt=0,
         is_cancelled=False  # Exclude cancelled
     )
     if user:
         qs = qs.filter(recorded_by=user)
     data = qs.aggregate(
         count=Count("id"),
-        total_received=Sum("amount_received"),
+        total_received=Sum("amount_paid"),  # excludes change
     )
     return {
         "count": data["count"] or 0,
@@ -199,7 +200,7 @@ def get_todays_collection_rate(user=None):
 
     totals = qs.aggregate(
         total_sales=Sum("total_amount"),
-        total_received=Sum("amount_received"),
+        total_received=Sum("amount_paid"),  # excludes change
     )
 
     if not totals["total_sales"]:
@@ -222,7 +223,7 @@ def get_top_selling_products(limit=5):
             order__is_cancelled=False  # Exclude items from cancelled sales
         )
         .values("product__id", "product__name")
-        .annotate(total_sold=Sum("quantity"))
+        .annotate(total_sold=Sum("base_quantity"))
         .order_by("-total_sold")[:limit]
     )
 
@@ -249,12 +250,8 @@ def get_orders_in_date_range(start, end):
 
 
 def get_total_purchases():
-    today = date.today()
-    return (
-        PurchaseOrder.objects.filter(purchase_date=today)
-        .aggregate(total=Sum("total_cost"))["total"]
-        or 0
-    )
+    """All-time total of purchase orders (same basis as the purchase reports)."""
+    return PurchaseOrder.objects.aggregate(total=Sum("total_cost"))["total"] or 0
 
 
 def get_order_by_id(order_id):
@@ -330,8 +327,55 @@ def get_pending_stock_adjustments_count():
     return StockAdjustment.objects.filter(status="pending").count()
 
 
-def get_total_revenue():
-    total_sales = Sales.objects.filter(is_cancelled=False).aggregate(total=Sum("total_amount"))["total"] or 0
-    total_expenses = Expense.objects.aggregate(total=Sum("amount"))["total"] or 0
-    return total_sales - total_expenses
+def get_total_revenue(start=None, end=None):
+    """Revenue is what was sold (non-cancelled sales); costs are not deducted here.
+    Optional start/end (inclusive) limit it to sales made in that period."""
+    qs = Sales.objects.filter(is_cancelled=False)
+    if start:
+        qs = qs.filter(sale_date__gte=start)
+    if end:
+        qs = qs.filter(sale_date__lte=end)
+    return qs.aggregate(total=Sum("total_amount"))["total"] or 0
 
+
+def get_total_cogs(start=None, end=None):
+    """
+    Cost of goods sold: base units sold (active lines of non-cancelled sales)
+    x each product's average purchase cost per base unit, the same method as
+    the reports' purchase_cost_per_base_unit. Products with no purchase
+    history count at zero cost. Optional start/end limit it to sales made in
+    that period (the cost per unit is still the all-time average).
+    """
+    from decimal import Decimal
+    from django.db.models import DecimalField
+    lines = SalesItem.objects.filter(order__is_cancelled=False, is_cancelled=False)
+    if start:
+        lines = lines.filter(order__sale_date__gte=start)
+    if end:
+        lines = lines.filter(order__sale_date__lte=end)
+    sold = dict(lines.values_list("product_id").annotate(q=Sum("base_quantity")))
+    costs = (
+        PurchaseOrderItem.objects.filter(product_id__in=sold.keys())
+        .values("product_id")
+        .annotate(
+            cost=Sum(F("quantity") * F("unit_cost"), output_field=DecimalField()),
+            base=Sum("base_quantity"),
+        )
+    )
+    total = Decimal("0")
+    for row in costs:
+        if row["base"]:
+            total += Decimal(row["cost"] or 0) / Decimal(row["base"]) * sold[row["product_id"]]
+    return total
+
+
+def get_net_profit(start=None, end=None):
+    """Sales - cost of goods sold - expenses (optionally within start/end)."""
+    from decimal import Decimal
+    expenses = Expense.objects.all()
+    if start:
+        expenses = expenses.filter(date__gte=start)
+    if end:
+        expenses = expenses.filter(date__lte=end)
+    total_expenses = expenses.aggregate(total=Sum("amount"))["total"] or 0
+    return Decimal(get_total_revenue(start, end)) - get_total_cogs(start, end) - Decimal(total_expenses)

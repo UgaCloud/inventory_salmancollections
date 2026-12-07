@@ -1,0 +1,119 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+    <div class="page-header">
+        <div class="add-item d-flex">
+            <div class="page-title">
+                <h4 class="fw-bold">Daily Cash</h4>
+                <h6>Cash in the till per store and day (cash payments only)</h6>
+            </div>
+        </div>
+        <div class="page-btn mt-0">
+            <a href="{% url 'index_page' %}#close-day-form" class="btn btn-warning">
+                <i class="ti ti-lock me-1"></i>Close a Day
+            </a>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-body">
+            <form method="get" class="row row-gap-2 align-items-end">
+                <div class="col-md-3">
+                    <label class="form-label">Store</label>
+                    <select name="store" class="form-select">
+                        <option value="">All stores</option>
+                        {% for store in stores %}
+                        <option value="{{ store.id }}" {% if store.id|stringformat:'s' == selected_store %}selected{% endif %}>{{ store.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label">From</label>
+                    <input type="date" name="start_date" class="form-control" value="{{ selected_start_date }}">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label">To</label>
+                    <input type="date" name="end_date" class="form-control" value="{{ selected_end_date }}">
+                </div>
+                <div class="col-md-3 d-flex gap-2">
+                    <button class="btn btn-primary" type="submit">Filter</button>
+                    {% if selected_store or selected_start_date or selected_end_date %}
+                    <a href="{% url 'daily_cash_list' %}" class="btn btn-outline-secondary">Clear</a>
+                    {% endif %}
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-body">
+            {% if summaries %}
+            <div class="table-responsive">
+                <table class="table" id="daily-cash-table">
+                    <thead class="thead-light">
+                        <tr>
+                            <th>Date</th>
+                            <th>Store</th>
+                            <th class="text-end">Opening</th>
+                            <th class="text-end">Cash in</th>
+                            <th class="text-end">Cash out</th>
+                            <th class="text-end">Expected</th>
+                            <th class="text-end">Counted</th>
+                            <th class="text-end">Difference</th>
+                            <th>Closed by</th>
+                            <th>Note</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for s in summaries %}
+                        <tr>
+                            <td class="text-nowrap" data-order="{{ s.date|date:'Y-m-d' }}">{{ s.date|date:"d M Y" }}</td>
+                            <td>{{ s.store.name }}</td>
+                            <td class="text-end">{{ s.opening_balance|floatformat:0|intcomma }}</td>
+                            <td class="text-end text-success">{{ s.cash_in|floatformat:0|intcomma }}</td>
+                            <td class="text-end text-danger">{{ s.cash_out|floatformat:0|intcomma }}</td>
+                            <td class="text-end">{{ s.calculated_balance|floatformat:0|intcomma }}</td>
+                            <td class="text-end">
+                                {% if s.cash_counted %}{{ s.closing_balance|floatformat:0|intcomma }}
+                                {% else %}<span class="badge bg-light text-dark" title="Automatic summary: no one counted the till">Not counted</span>{% endif %}
+                            </td>
+                            <td class="text-end fw-medium">
+                                {% if s.cash_counted %}
+                                    {% if s.discrepancy == 0 %}<span class="text-success">0</span>
+                                    {% elif s.discrepancy > 0 %}<span class="text-warning">+{{ s.discrepancy|floatformat:0|intcomma }} over</span>
+                                    {% else %}<span class="text-danger">{{ s.discrepancy|floatformat:0|intcomma }} short</span>{% endif %}
+                                {% else %}—{% endif %}
+                            </td>
+                            <td>
+                                {{ s.closed_by|default:"—" }}
+                                {% if s.closed_at %}<div class="fs-12 text-muted">{{ s.closed_at|date:"d M Y, H:i" }}</div>{% endif %}
+                            </td>
+                            <td class="text-muted">{{ s.note|default:"" }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <p class="fs-12 text-muted mb-0">
+                Amounts in UGX. Cash in = cash sales + customers' cash payments + cash withdrawn from the bank;
+                cash out = refunds of cancelled cash sales + cash expenses + cash paid to suppliers + cash taken to the bank.
+                Each day opens with the closing balance of the store's previous summary.
+            </p>
+            {% else %}
+            <div class="text-center text-muted py-5">
+                <i class="ti ti-cash fs-48 d-block mb-2"></i>
+                No daily cash summaries{% if selected_store or selected_start_date or selected_end_date %} match these filters{% endif %}.
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    if (document.getElementById('daily-cash-table') && window.jQuery && $.fn.DataTable) {
+        $('#daily-cash-table').DataTable({ order: [], pageLength: 25, autoWidth: false });
+    }
+});
+</script>
+{% endblock %}

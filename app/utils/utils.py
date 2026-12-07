@@ -10,7 +10,7 @@ def convert_to_base_units(product, unit, quantity):
     Raises ValidationError if conversion factor missing or results in fractional units.
     """
     try:
-        product_unit = ProductUnitPrice.objects.get(product=product, unit=unit)
+        product_unit = ProductUnitPrice.for_unit(product, unit)
     except ProductUnitPrice.DoesNotExist:
         raise ValidationError(
             f"No conversion factor defined for {product.name} with unit {unit.name}"
@@ -32,7 +32,7 @@ def convert_from_base_units(product, unit, base_quantity):
     Returns Decimal rounded to 4 decimal places.
     """
     try:
-        product_unit = ProductUnitPrice.objects.get(product=product, unit=unit)
+        product_unit = ProductUnitPrice.for_unit(product, unit)
         if product_unit.conversion_factor == 0:
             return Decimal(0)
         return (Decimal(base_quantity) / Decimal(product_unit.conversion_factor)).quantize(Decimal("0.0001"), rounding=ROUND_DOWN)

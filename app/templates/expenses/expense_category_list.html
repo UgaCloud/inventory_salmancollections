@@ -1,5 +1,5 @@
 {% extends 'basic/base.html' %}
-{% load crispy_forms_tags %}
+{% load crispy_forms_tags humanize %}
 
 {% block content %}
     <div class="page-header">
@@ -30,53 +30,42 @@
                 <table class="table datatable">
                     <thead class="thead-light">
                         <tr>
-                            <th class="no-sort">
-                                <label class="checkboxs">
-                                    <input type="checkbox" id="select-all">
-                                    <span class="checkmarks"></span>
-                                </label>
-                            </th>
                             <th>#</th>
                             <th>Category Name</th>
                             <th>Description</th>
-                            <th>Created By</th>
-                            <th>Date Created</th>
+                            <th class="text-end">Expenses</th>
+                            <th class="text-end">Total (UGX)</th>
                             <th class="no-sort"></th>
                         </tr>
                     </thead>
                     <tbody>
-                        {% if categories %}
-                            {% for category in categories %}
-                            <tr>
-                                <td>
-                                    <label class="checkboxs">
-                                        <input type="checkbox">
-                                        <span class="checkmarks"></span>
-                                    </label>
-                                </td>
-                                <td>{{ forloop.counter }}</td>
-                                <td>{{ category.name }}</td>
-                                <td>{{ category.description }}</td>
-                                <td>{{ category.created_by }}</td>
-                                <td>{{ category.created_at|date:'Y-m-d' }}</td>
-                                <td class="action-table-data">
-                                    <div class="edit-delete-action">
-                                        <a class="me-2 edit-icon p-2" href="#"
-                                           data-bs-toggle="modal" 
-                                           data-bs-target="#add-category"
-                                           data-edit-url="{% url 'edit_expense_category_page' category.id %}"
-                                           data-category-name="{{ category.name }}"
-                                           data-category-description="{{ category.description }}">
-                                            <i data-feather="edit" class="feather-edit"></i>
-                                        </a>
-                                        <a data-bs-toggle="modal" data-bs-target="#delete-modal" class="p-2" href="javascript:void(0);">
-                                            <i data-feather="trash-2" class="feather-trash-2"></i>
-                                        </a>
-                                    </div>
-                                </td>
-                            </tr>
-                            {% endfor %}
-                        {% endif %}
+                        {% for category in categories %}
+                        <tr>
+                            <td>{{ forloop.counter }}</td>
+                            <td>{{ category.name }}</td>
+                            <td>{{ category.description|default:"" }}</td>
+                            <td class="text-end">{{ category.expense_count }}</td>
+                            <td class="text-end">{{ category.total|default:0|floatformat:0|intcomma }}</td>
+                            <td class="action-table-data">
+                                <div class="edit-delete-action">
+                                    <a class="me-2 edit-icon p-2" href="#" title="Edit"
+                                       data-bs-toggle="modal" data-bs-target="#add-category"
+                                       data-edit-url="{% url 'edit_expense_category_page' category.id %}"
+                                       data-category-name="{{ category.name }}"
+                                       data-category-description="{{ category.description }}">
+                                        <i data-feather="edit" class="feather-edit"></i>
+                                    </a>
+                                    <a class="p-2 delete-category" href="#" title="Delete"
+                                       data-bs-toggle="modal" data-bs-target="#delete-modal"
+                                       data-delete-url="{% url 'delete_expensecategory_page' category.id %}"
+                                       data-category-name="{{ category.name }}"
+                                       data-expense-count="{{ category.expense_count }}">
+                                        <i data-feather="trash-2" class="feather-trash-2"></i>
+                                    </a>
+                                </div>
+                            </td>
+                        </tr>
+                        {% endfor %}
                     </tbody>
                 </table>
             </div>
@@ -87,17 +76,18 @@
     <div class="modal fade" id="delete-modal">
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content">
-                <div class="page-wrapper-new p-0">
+                <form method="post" id="delete-category-form" action="">
+                    {% csrf_token %}
                     <div class="content p-5 px-3 text-center">
                         <span class="rounded-circle d-inline-flex p-2 bg-danger-transparent mb-2"><i class="ti ti-trash fs-24 text-danger"></i></span>
                         <h4 class="fs-20 text-gray-9 fw-bold mb-2 mt-1">Delete Category</h4>
-                        <p class="text-gray-6 mb-0 fs-16">Are you sure you want to delete this category?</p>
+                        <p class="text-gray-6 mb-0 fs-16" id="delete-category-text">Are you sure you want to delete this category?</p>
                         <div class="modal-footer-btn mt-3 d-flex justify-content-center">
                             <button type="button" class="btn me-2 btn-secondary fs-13 fw-medium p-2 px-3 shadow-none" data-bs-dismiss="modal">Cancel</button>
                             <button type="submit" class="btn btn-primary fs-13 fw-medium p-2 px-3">Yes Delete</button>
                         </div>
                     </div>
-                </div>
+                </form>
             </div>
         </div>
     </div>
@@ -106,61 +96,62 @@
     <div class="modal fade" id="add-category">
         <div class="modal-dialog modal-dialog-centered modal-lg">
             <div class="modal-content">
-                <div class="page-wrapper-new p-0">
-                    <div class="content">
-                        <div class="modal-header">
-                            <div class="page-title">
-                                <h4>Add Category</h4>
-                            </div>
-                            <button type="button" class="close" data-bs-dismiss="modal" aria-label="Close">
-                                <span aria-hidden="true">&times;</span>
-                            </button>
-                        </div>
-                        <div class="modal-body">
-                            <form method="post" action="{% url 'add_expense_category_page' %}">
-                                {% csrf_token %}
-                                {{ form|crispy }}
-                        </div>
-                        <div class="modal-footer">
-                            <button type="button" class="btn me-2 btn-secondary fs-13 fw-medium p-2 px-3 shadow-none" data-bs-dismiss="modal">Cancel</button>
-                            <button type='submit' class="btn btn-primary fs-13 fw-medium p-2 px-3">Submit</button>
-                        </div>
-                        </form>
+                <form method="post" action="{% url 'add_expense_category_page' %}" id="category-form">
+                    {% csrf_token %}
+                    <div class="modal-header">
+                        <div class="page-title"><h4>Add Category</h4></div>
+                        <button type="button" class="close" data-bs-dismiss="modal" aria-label="Close">
+                            <span aria-hidden="true">&times;</span>
+                        </button>
                     </div>
-                </div>
+                    <div class="modal-body">
+                        {{ form|crispy }}
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn me-2 btn-secondary fs-13 fw-medium p-2 px-3 shadow-none" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn btn-primary fs-13 fw-medium p-2 px-3">Submit</button>
+                    </div>
+                </form>
             </div>
         </div>
     </div>
 
-
 <script>
 document.addEventListener('DOMContentLoaded', function() {
-    const editButtons = document.querySelectorAll('.edit-icon');
     const modal = document.getElementById('add-category');
-    const form = modal.querySelector('form');
+    const form = document.getElementById('category-form');
+    const addUrl = form.getAttribute('action');
     const nameInput = form.querySelector('[name="name"]');
     const descriptionInput = form.querySelector('[name="description"]');
+    const title = modal.querySelector('.modal-header .page-title h4');
+    const submitBtn = form.querySelector('button[type="submit"]');
 
-    editButtons.forEach(function(btn) {
-        btn.addEventListener('click', function(e) {
+    // Delegated: DataTables re-renders rows when paging / searching
+    document.addEventListener('click', function (e) {
+        const edit = e.target.closest('.edit-icon');
+        if (edit) {
             e.preventDefault();
-            form.action = btn.getAttribute('data-edit-url');
-            if (nameInput) nameInput.value = btn.getAttribute('data-category-name');
-            if (descriptionInput) descriptionInput.value = btn.getAttribute('data-category-description');
-            // Modal title and submit button
-            const modalTitle = modal.querySelector('.modal-header .page-title h4');
-            if (modalTitle) modalTitle.textContent = 'Edit Category';
-            const submitBtn = form.querySelector('button[type="submit"]');
-            if (submitBtn) submitBtn.textContent = 'Save Changes';
-        });
+            form.action = edit.getAttribute('data-edit-url');
+            nameInput.value = edit.getAttribute('data-category-name');
+            descriptionInput.value = edit.getAttribute('data-category-description');
+            title.textContent = 'Edit Category';
+            submitBtn.textContent = 'Save Changes';
+        }
+        const del = e.target.closest('.delete-category');
+        if (del) {
+            e.preventDefault();
+            document.getElementById('delete-category-form').action = del.getAttribute('data-delete-url');
+            const count = parseInt(del.getAttribute('data-expense-count'), 10) || 0;
+            const text = 'Delete the category "' + del.getAttribute('data-category-name') + '"?'
+                + (count ? ' Its ' + count + ' expense' + (count === 1 ? '' : 's') + ' will be kept, with no category.' : '');
+            document.getElementById('delete-category-text').textContent = text;
+        }
     });
     modal.addEventListener('hidden.bs.modal', function () {
         form.reset();
-        form.action = '';
-        const modalTitle = modal.querySelector('.modal-header .page-title h4');
-        if (modalTitle) modalTitle.textContent = 'Add Category';
-        const submitBtn = form.querySelector('button[type="submit"]');
-        if (submitBtn) submitBtn.textContent = 'Submit';
+        form.action = addUrl;
+        title.textContent = 'Add Category';
+        submitBtn.textContent = 'Submit';
     });
 });
 </script>

@@ -94,3 +94,38 @@ class InactivityTimeoutMiddleware:
 
         response = self.get_response(request)
         return response
+
+
+class ModuleAccessMiddleware:
+    """
+    Enforce role module access on the server, using the same URL map the
+    sidebar uses to hide links (app.utils.module_mapping.MENU_MODULE_MAP).
+
+    Before this, roles only hid menu links: any logged-in user could open
+    any page by typing its URL (e.g. a Sales Person assigning themselves
+    the Admin role). Superusers, anonymous users (left to login_required),
+    Django admin (guarded by is_staff) and URLs not in the map pass through.
+    The dashboard is always reachable: it is where login lands, and it only
+    shows the dashboards the user's roles allow.
+    """
+    ALWAYS_OPEN = {'index_page'}
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        return self.get_response(request)
+
+    def process_view(self, request, view_func, view_args, view_kwargs):
+        user = getattr(request, 'user', None)
+        if not user or not user.is_authenticated or user.is_superuser:
+            return None
+        match = request.resolver_match
+        if (not match or not match.url_name or match.namespace == 'admin'
+                or match.url_name in self.ALWAYS_OPEN):
+            return None
+        from app.utils.module_mapping import user_has_url_access
+        if user_has_url_access(user, match.url_name):
+            return None
+        from django.core.exceptions import PermissionDenied
+        raise PermissionDenied('Your role does not include access to this page.')

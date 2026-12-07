@@ -132,7 +132,6 @@
             </thead>
             <tbody>
               {% for request in requests %}
-              {% with summary=request_summaries|dict_key:request.id %}
               <tr id="transfer-request-row-{{ request.id }}" data-request-id="{{ request.id }}" data-status="{{ request.status }}" 
                   class="{% if request.priority == 'urgent' and request.status == 'pending' %}table-warning{% endif %}
                          {% if not request.can_approve and request.status == 'pending' %}table-danger{% endif %}">
@@ -305,7 +304,6 @@
                   </div>
                 </td>
               </tr>
-              {% endwith %}
               {% empty %}
               <tr>
                 <td colspan="10" class="text-center py-5">
@@ -1793,6 +1791,12 @@ document.addEventListener('DOMContentLoaded', function() {
 .dropdown-search-header i { color: #6c757d; font-size: 1rem; }
 .dropdown-search-field { width: 100%; padding: 0.25rem; border: none; outline: none; font-size: 0.875rem; }
 .dropdown-search-options { max-height: 250px; overflow-y: auto; }
+
+/* Product/unit search menus are absolutely positioned inside the items table;
+   .table-responsive (overflow:auto) clipped them, hiding the options. */
+#newRequestModal .table-responsive {
+    overflow: visible;
+}
 .dropdown-search-option { padding: 0.5rem 1rem; cursor: pointer; font-size: 0.875rem; transition: background-color 0.2s; }
 .dropdown-search-option:hover { background-color: #f8f9fa; }
 .dropdown-search-option[data-selected="true"] { background-color: #e7f1ff; color: #0d6efd; font-weight: 500; }

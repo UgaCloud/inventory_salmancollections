@@ -110,23 +110,12 @@ def store_item_quantity(sender, instance, **kwargs):
         instance._old_quantity = 0
 
 
-@receiver(post_delete, sender=StockTransferItem)
-def handle_transfer_item_deletion(sender, instance, **kwargs):
-    """
-    Reverse stock deduction when transfer items are deleted.
-    Only if transfer is still pending/in_transit.
-    """
-    transfer = instance.stock_transfer
-    
-    if transfer and transfer.status in ['pending', 'in_transit']:
-        _add_stock_quantity(
-            transfer.from_store,
-            instance.product,
-            instance.quantity,
-            transfer.id,
-            f"Transfer #{transfer.id} item deleted - stock restored",
-            user=transfer.created_by
-        )
+# NOTE: There is intentionally no post_delete handler for StockTransferItem.
+# Stock is no longer deducted when a transfer/item is created (see the
+# commented-out handlers above); it only moves in
+# StockTransfer.apply_inventory_changes() when the transfer completes.
+# Pending/in-transit stock is reserved via "committed stock" queries instead.
+# Restoring stock on item deletion would therefore create phantom stock.
 
 
 # def _deduct_stock_for_transfer(transfer):

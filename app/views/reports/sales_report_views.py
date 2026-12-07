@@ -69,7 +69,7 @@ def branch_sales_report(request):
     summary_stats = sales.aggregate(
         total_sales=Sum('total_amount'),
         total_transactions=Count('id'),
-        total_items_sold=Sum('items__quantity'),
+        total_items_sold=Sum('items__base_quantity'),
         average_transaction=Avg('total_amount'),
     )
     
@@ -105,7 +105,7 @@ def branch_sales_report(request):
     ).values(
         'product__name', 'product__sku'
     ).annotate(
-        total_quantity=Sum('quantity'),
+        total_quantity=Sum('base_quantity'),
         total_revenue=Sum(F('quantity') * F('sale_price')),
         total_transactions=Count('order', distinct=True)
     ).order_by('-total_revenue')[:10]
@@ -118,7 +118,7 @@ def branch_sales_report(request):
         ).annotate(
             total_sales=Sum('total_amount'),
             total_transactions=Count('id'),
-            total_items=Sum('items__quantity')
+            total_items=Sum('items__base_quantity')
         ).order_by('-total_sales')[:10]
     
     # Top salespersons
@@ -235,7 +235,7 @@ def branch_sales_report_api(request):
     summary = sales.aggregate(
         total_sales=Sum('total_amount'),
         total_transactions=Count('id'),
-        total_items_sold=Sum('items__quantity'),
+        total_items_sold=Sum('items__base_quantity'),
         average_transaction=Avg('total_amount')
     )
     
@@ -373,7 +373,7 @@ def export_branch_sales_pdf(request):
     summary = sales.aggregate(
         total_sales=Sum('total_amount'),
         total_transactions=Count('id'),
-        total_items_sold=Sum('items__quantity'),
+        total_items_sold=Sum('items__base_quantity'),
         total_discount=Sum('discount_amount'),
         total_tax=Sum('tax_amount')
     )

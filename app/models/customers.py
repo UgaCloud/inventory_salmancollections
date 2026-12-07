@@ -47,6 +47,11 @@ class Payment(models.Model):
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     payment_date = models.DateTimeField(auto_now_add=True)
     payment_method = models.ForeignKey('app.PaymentMethod', on_delete=models.RESTRICT)
+    # The store whose till / account received the money (cash flow and daily
+    # cash use it). Null for older payments: their store is taken from the
+    # sales they paid off.
+    store = models.ForeignKey('app.StoreLocation', on_delete=models.SET_NULL, null=True, blank=True,
+                              related_name='customer_payments')
     reference = models.CharField(max_length=100, blank=True, null=True)
     note = models.TextField(blank=True, null=True)
 

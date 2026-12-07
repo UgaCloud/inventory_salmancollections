@@ -536,7 +536,7 @@ def get_item_analysis_data_accurate(start_date, end_date):
         'product__sku',
         'product__category__name'
     ).annotate(
-        quantity_purchased=Sum('quantity'),
+        quantity_purchased=Sum('base_quantity'),
         total_cost=Sum(F('quantity') * F('unit_cost')),
         avg_unit_cost=Avg('unit_cost'),
     ).order_by('-total_cost')[:15]
@@ -683,6 +683,52 @@ def calculate_expiry_stats_correct(expiry_data):
 
 
 
+def _purchase_export_scope(request):
+    """
+    Date range and purchase orders for the purchase report exports, using the
+    same filters as the Purchase Report page (purchase_details), which links to
+    the exports with its current query string: daterange ("YYYY-MM-DD -
+    YYYY-MM-DD"), supplier, status and store. date_from/date_to are accepted for
+    direct links. With no valid range the exports cover all purchases, like the
+    page.
+
+    Returns (start_date, end_date, period_label, filtered_orders), where
+    filtered_orders has the supplier/status/store filters but no date filter.
+    """
+    daterange = request.GET.get('daterange', '')
+    date_from = request.GET.get('date_from')
+    date_to = request.GET.get('date_to')
+    if daterange and not (date_from and date_to):
+        parts = [p.strip() for p in daterange.split(' - ')]
+        if len(parts) == 2:
+            date_from, date_to = parts
+
+    start_date = end_date = None
+    if date_from and date_to:
+        try:
+            start_date, end_date = date.fromisoformat(date_from), date.fromisoformat(date_to)
+        except ValueError:
+            start_date = end_date = None
+
+    filtered_orders = PurchaseOrder.objects.all()
+    if request.GET.get('supplier'):
+        filtered_orders = filtered_orders.filter(supplier_id=request.GET['supplier'])
+    if request.GET.get('status'):
+        filtered_orders = filtered_orders.filter(status__iexact=request.GET['status'])
+    if request.GET.get('store'):
+        filtered_orders = filtered_orders.filter(store_id=request.GET['store'])
+
+    if start_date and end_date:
+        period_label = f"{start_date:%d %b %Y} to {end_date:%d %b %Y}"
+    else:
+        today = timezone.now().date()
+        dates = PurchaseOrder.objects.aggregate(first=Min('purchase_date'), last=Max('purchase_date'))
+        start_date = dates['first'] or today
+        end_date = max(dates['last'] or today, today)
+        period_label = 'All purchases'
+    return start_date, end_date, period_label, filtered_orders
+
+
 def export_purchase_csv(request):
     """Export comprehensive purchase report as CSV"""
     # Get filter parameters from request
@@ -697,44 +743,8 @@ def export_purchase_csv(request):
     
     writer = csv.writer(response)
     
-    # Get date range based on report_type
     today = timezone.now().date()
-    if report_type == 'monthly':
-        if period:
-            year, month = map(int, period.split('-'))
-        else:
-            year, month = today.year, today.month
-        start_date = date(year, month, 1).date()
-        if month == 12:
-            end_date = date(year + 1, 1, 1).date() - timedelta(days=1)
-        else:
-            end_date = date(year, month + 1, 1).date() - timedelta(days=1)
-        period_label = start_date.strftime('%B %Y')
-        
-    elif report_type == 'quarterly':
-        if period:
-            year, quarter = period.split('-Q')
-            year = int(year)
-            quarter = int(quarter)
-        else:
-            year = today.year
-            quarter = (today.month - 1) // 3 + 1
-        start_month = (quarter - 1) * 3 + 1
-        start_date = date(year, start_month, 1).date()
-        if start_month + 2 <= 12:
-            end_date = date(year, start_month + 3, 1).date() - timedelta(days=1)
-        else:
-            end_date = date(year + 1, 1, 1).date() - timedelta(days=1)
-        period_label = f"Q{quarter} {year}"
-        
-    else:  # yearly or custom
-        if period and len(period) == 4:
-            year = int(period)
-        else:
-            year = today.year
-        start_date = date(year, 1, 1).date()
-        end_date = date(year, 12, 31).date()
-        period_label = str(year)
+    start_date, end_date, period_label, filtered_orders = _purchase_export_scope(request)
     
     # Write header information
     writer.writerow(['PURCHASE REPORT EXPORT'])
@@ -745,7 +755,7 @@ def export_purchase_csv(request):
     writer.writerow([])
     
     # Get purchase orders for the period
-    purchase_orders = PurchaseOrder.objects.filter(
+    purchase_orders = filtered_orders.filter(
         purchase_date__range=[start_date, end_date]
     )
     
@@ -770,7 +780,7 @@ def export_purchase_csv(request):
     writer.writerow(['Supplier Name', 'Supplier Code', 'Total Purchases (UGX)', 'Orders', 'Avg Order (UGX)', 
                      'Last Order', 'Payment Terms', 'Performance Rating'])
     
-    supplier_summary = PurchaseOrder.objects.filter(
+    supplier_summary = filtered_orders.filter(
         purchase_date__range=[start_date, end_date]
     ).values(
         'supplier__name', 
@@ -814,13 +824,13 @@ def export_purchase_csv(request):
         # Get last 6 months including current
         for i in range(6, 0, -1):
             month_date = end_date - timedelta(days=30*i)
-            month_start = date(month_date.year, month_date.month, 1).date()
+            month_start = date(month_date.year, month_date.month, 1)
             if month_start.month == 12:
-                month_end = date(month_start.year + 1, 1, 1).date() - timedelta(days=1)
+                month_end = date(month_start.year + 1, 1, 1) - timedelta(days=1)
             else:
-                month_end = date(month_start.year, month_start.month + 1, 1).date() - timedelta(days=1)
+                month_end = date(month_start.year, month_start.month + 1, 1) - timedelta(days=1)
             
-            month_orders = PurchaseOrder.objects.filter(
+            month_orders = filtered_orders.filter(
                 purchase_date__range=[month_start, month_end]
             )
             month_total = month_orders.aggregate(total=Sum('total_cost'))['total'] or Decimal('0')
@@ -851,7 +861,7 @@ def export_purchase_csv(request):
     writer.writerow(['PO Number', 'Supplier', 'Order Date', 'Due Date', 'Amount (UGX)', 
                      'Items', 'Status', 'Payment Status'])
     
-    po_details = PurchaseOrder.objects.filter(
+    po_details = filtered_orders.filter(
         purchase_date__range=[start_date, end_date]
     ).select_related('supplier').order_by('-purchase_date')[:50]
     
@@ -880,14 +890,14 @@ def export_purchase_csv(request):
     writer.writerow(['Item Code', 'Item Name', 'Category', 'Quantity Purchased', 
                      'Unit Cost (UGX)', 'Total Cost (UGX)', 'Avg Unit Cost (UGX)'])
     
-    item_analysis = PurchaseOrderItem.objects.filter(
+    item_analysis = PurchaseOrderItem.objects.filter(order__in=filtered_orders).filter(
         order__purchase_date__range=[start_date, end_date]
     ).values(
         'product__sku',
         'product__name',
         'product__category__name'
     ).annotate(
-        quantity_purchased=Sum('quantity'),
+        quantity_purchased=Sum('base_quantity'),
         total_cost=Sum(F('quantity') * F('unit_cost')),
         avg_unit_cost=Avg('unit_cost')
     ).order_by('-total_cost')[:20]
@@ -952,7 +962,7 @@ def export_purchase_csv(request):
     writer.writerow(['Store Name', 'Total Purchases (UGX)', '% of Total', 
                      'Orders', 'Avg Order (UGX)', 'Performance'])
     
-    store_performance = PurchaseOrder.objects.filter(
+    store_performance = filtered_orders.filter(
         purchase_date__range=[start_date, end_date]
     ).values(
         'store__name'
@@ -991,13 +1001,13 @@ def export_purchase_csv(request):
     writer.writerow(['Category', 'Total Purchases (UGX)', '% of Total', 
                      'Items Purchased', 'Avg Item Cost (UGX)', 'Trend'])
     
-    category_analysis = PurchaseOrderItem.objects.filter(
+    category_analysis = PurchaseOrderItem.objects.filter(order__in=filtered_orders).filter(
         order__purchase_date__range=[start_date, end_date]
     ).values(
         'product__category__name'
     ).annotate(
         total_cost=Sum(F('quantity') * F('unit_cost')),
-        total_items=Sum('quantity'),
+        total_items=Sum('base_quantity'),
         avg_item_cost=Avg('unit_cost')
     ).order_by('-total_cost')
     
@@ -1019,11 +1029,20 @@ def export_purchase_pdf(request):
     """Export comprehensive purchase report as PDF with black and white design"""
     try:
         # Get filter parameters
+        # Same filters as the Purchase Report page (purchase_details), which
+        # links here with its current query string. date_from/date_to are
+        # still accepted for direct links.
+        daterange = request.GET.get('daterange', '')
         date_from = request.GET.get('date_from')
         date_to = request.GET.get('date_to')
         store_id = request.GET.get('store')
         supplier_id = request.GET.get('supplier')
-        period = request.GET.get('period', 'Custom Range')
+        status_param = request.GET.get('status', '')
+        if daterange and not (date_from and date_to):
+            parts = [p.strip() for p in daterange.split(' - ')]
+            if len(parts) == 2:
+                date_from, date_to = parts
+        period = request.GET.get('period', 'Custom Range' if date_from and date_to else 'All')
         
         # Set up response - DIRECT TO RESPONSE (NO BUFFER)
         response = HttpResponse(content_type='application/pdf')
@@ -1031,17 +1050,20 @@ def export_purchase_pdf(request):
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         
         # Parse dates
+        # No (valid) range: all purchases, like the report page (this used to
+        # default to the current month, so the export ignored the page)
         today = timezone.now().date()
+        start_date = end_date = None
         if date_from and date_to:
             try:
                 start_date = date.fromisoformat(date_from)
                 end_date = date.fromisoformat(date_to)
-            except:
-                start_date = today.replace(day=1)
-                end_date = today
-        else:
-            start_date = today.replace(day=1)
-            end_date = today
+            except ValueError:
+                start_date = end_date = None
+        if not (start_date and end_date):
+            dates = PurchaseOrder.objects.aggregate(first=Min('purchase_date'), last=Max('purchase_date'))
+            start_date = dates['first'] or today
+            end_date = max(dates['last'] or today, today)
         
         # Create PDF directly with response
         doc = SimpleDocTemplate(response, pagesize=letter, 
@@ -1125,6 +1147,9 @@ def export_purchase_pdf(request):
         
         if supplier_id:
             purchase_qs = purchase_qs.filter(supplier_id=supplier_id)
+
+        if status_param:
+            purchase_qs = purchase_qs.filter(status__iexact=status_param)
         
         # Check if there's data
         if not purchase_qs.exists():
@@ -1581,9 +1606,8 @@ def export_purchase_pdf(request):
                     avg_order = staff['total_spent'] / staff['orders'] if staff['orders'] > 0 else Decimal('0')
                     
                     # Count unique suppliers for this staff
-                    suppliers_used = PurchaseOrder.objects.filter(
-                        recorded_by=staff['recorded_by'],
-                        purchase_date__range=[start_date, end_date]
+                    suppliers_used = purchase_qs.filter(
+                        recorded_by=staff['recorded_by']
                     ).values('supplier').distinct().count()
                     
                     staff_data.append([
@@ -1642,44 +1666,8 @@ def export_purchase_excel(request):
     period = request.GET.get('period', '')
     store_id = request.GET.get('store')
     
-    # Get date range based on report_type
     today = timezone.now().date()
-    if report_type == 'monthly':
-        if period:
-            year, month = map(int, period.split('-'))
-        else:
-            year, month = today.year, today.month
-        start_date = date(year, month, 1).date()
-        if month == 12:
-            end_date = date(year + 1, 1, 1).date() - timedelta(days=1)
-        else:
-            end_date = date(year, month + 1, 1).date() - timedelta(days=1)
-        period_label = start_date.strftime('%B %Y')
-        
-    elif report_type == 'quarterly':
-        if period:
-            year, quarter = period.split('-Q')
-            year = int(year)
-            quarter = int(quarter)
-        else:
-            year = today.year
-            quarter = (today.month - 1) // 3 + 1
-        start_month = (quarter - 1) * 3 + 1
-        start_date = date(year, start_month, 1).date()
-        if start_month + 2 <= 12:
-            end_date = date(year, start_month + 3, 1).date() - timedelta(days=1)
-        else:
-            end_date = date(year + 1, 1, 1).date() - timedelta(days=1)
-        period_label = f"Q{quarter} {year}"
-        
-    else:  # yearly or custom
-        if period and len(period) == 4:
-            year = int(period)
-        else:
-            year = today.year
-        start_date = date(year, 1, 1).date()
-        end_date = date(year, 12, 31).date()
-        period_label = str(year)
+    start_date, end_date, period_label, filtered_orders = _purchase_export_scope(request)
     
     # Create Excel workbook
     wb = openpyxl.Workbook()
@@ -1707,7 +1695,7 @@ def export_purchase_excel(request):
     )
     
     # Get summary data
-    purchase_orders = PurchaseOrder.objects.filter(
+    purchase_orders = filtered_orders.filter(
         purchase_date__range=[start_date, end_date]
     )
     
@@ -1780,7 +1768,7 @@ def export_purchase_excel(request):
         cell.border = thin_border
         cell.alignment = Alignment(horizontal="center", wrap_text=True)
     
-    supplier_summary = PurchaseOrder.objects.filter(
+    supplier_summary = filtered_orders.filter(
         purchase_date__range=[start_date, end_date]
     ).values(
         'supplier__name', 
@@ -1851,7 +1839,7 @@ def export_purchase_excel(request):
         cell.fill = subheader_fill
         cell.border = thin_border
     
-    po_details = PurchaseOrder.objects.filter(
+    po_details = filtered_orders.filter(
         purchase_date__range=[start_date, end_date]
     ).select_related('supplier', 'store').order_by('-purchase_date')
     
@@ -1899,14 +1887,14 @@ def export_purchase_excel(request):
         cell.fill = subheader_fill
         cell.border = thin_border
     
-    item_analysis = PurchaseOrderItem.objects.filter(
+    item_analysis = PurchaseOrderItem.objects.filter(order__in=filtered_orders).filter(
         order__purchase_date__range=[start_date, end_date]
     ).values(
         'product__sku',
         'product__name',
         'product__category__name'
     ).annotate(
-        quantity_purchased=Sum('quantity'),
+        quantity_purchased=Sum('base_quantity'),
         total_cost=Sum(F('quantity') * F('unit_cost')),
         avg_unit_cost=Avg('unit_cost')
     ).order_by('-total_cost')
@@ -2047,7 +2035,7 @@ def export_purchase_excel(request):
         cell.fill = subheader_fill
         cell.border = thin_border
     
-    store_performance = PurchaseOrder.objects.filter(
+    store_performance = filtered_orders.filter(
         purchase_date__range=[start_date, end_date]
     ).values(
         'store__name'
@@ -2203,7 +2191,7 @@ def sales_details(request):
     # ─── 4. Annotate each sale with item counts for the table ──────────────────
 
     qs = qs.annotate(
-        total_quantity=Sum('items__quantity'),
+        total_quantity=Sum('items__base_quantity'),
     )
 
     # ─── 5. Aggregate KPI metrics ───────────────────────────────────────────────
@@ -2237,7 +2225,7 @@ def sales_details(request):
     total_units_sold = (
         SalesItem.objects
         .filter(order_id__in=sale_ids)
-        .aggregate(total=Sum('quantity'))['total'] or 0
+        .aggregate(total=Sum('base_quantity'))['total'] or 0
     )
 
     # New customers: customers whose first sale falls within the filtered period
@@ -2292,7 +2280,7 @@ def sales_details(request):
         SalesItem.objects
         .filter(order_id__in=sale_ids, is_cancelled=False)
         .values('product__id', 'product__name')
-        .annotate(quantity=Sum('quantity'))
+        .annotate(quantity=Sum('base_quantity'))
         .order_by('-quantity')[:10]
     )
     top_products = [
@@ -2482,7 +2470,7 @@ def export_sales_csv(request):
     ).values(
         'product__name', 'product__sku', 'product__category__name'
     ).annotate(
-        units_sold=Sum('quantity'),
+        units_sold=Sum('base_quantity'),
         revenue=Sum(F('quantity') * F('sale_price'), output_field=DecimalField()),
         avg_price=Avg('sale_price')
     ).order_by('-revenue')
@@ -2927,7 +2915,7 @@ def export_sales_pdf(request):
     ).values(
         'product__name', 'product__sku'
     ).annotate(
-        total_qty=Sum('quantity'),
+        total_qty=Sum('base_quantity'),
         total_revenue=Sum(F('quantity') * F('sale_price')),
         transactions=Count('order', distinct=True)
     ).order_by('-total_revenue')[:10]
@@ -3268,7 +3256,7 @@ def export_sales_excel(request):
     ).values(
         'product__name', 'product__sku', 'product__category__name'
     ).annotate(
-        units_sold=Sum('quantity'),
+        units_sold=Sum('base_quantity'),
         revenue=Sum(F('quantity') * F('sale_price'), output_field=DecimalField()),
         avg_price=Avg('sale_price')
     ).order_by('-revenue')
@@ -6140,6 +6128,23 @@ def export_stockadj_pdf(request):
 # Accounts Receivable
 # ============================================================================
 
+def purchase_cost_per_base_unit(purchase_items):
+    """
+    Average purchase cost of ONE BASE UNIT over these purchase lines,
+    weighted by quantity: sum(quantity x unit_cost) / sum(base_quantity).
+    unit_cost is per the line's chosen unit (e.g. per Carton), so a plain
+    Avg('unit_cost') mixed Carton and Piece prices; COGS multiplies this by
+    base units sold.
+    """
+    totals = purchase_items.aggregate(
+        cost=Sum(F('quantity') * F('unit_cost'), output_field=DecimalField()),
+        base=Sum('base_quantity'),
+    )
+    if not totals['base']:
+        return Decimal('0')
+    return Decimal(totals['cost'] or 0) / Decimal(totals['base'])
+
+
 @login_required
 def financial_details(request):
     end_date = timezone.now().date()
@@ -6200,7 +6205,7 @@ def financial_details(request):
         
         # Get total quantity sold for this product
         product_sales = sales_items.filter(product_id=product_id).aggregate(
-            total_quantity=Sum('quantity'),
+            total_quantity=Sum('base_quantity'),
             total_revenue=Sum(REVENUE_EXPR)
         )
         
@@ -6212,11 +6217,8 @@ def financial_details(request):
             avg_cost_result = PurchaseOrderItem.objects.filter(
                 product_id=product_id,
                 order__purchase_date__lte=end_date  # Purchases up to the report end date
-            ).aggregate(
-                avg_cost=Avg('unit_cost')
             )
-            
-            avg_cost = avg_cost_result['avg_cost'] or Decimal('0')
+            avg_cost = purchase_cost_per_base_unit(avg_cost_result)
             
             # Calculate COGS for this product
             product_cogs = avg_cost * total_quantity_sold
@@ -6270,7 +6272,7 @@ def financial_details(request):
                 product_month_sales = month_sales.filter(
                     product_id=product_id
                 ).aggregate(
-                    quantity=Sum('quantity')
+                    quantity=Sum('base_quantity')
                 )
                 
                 quantity_sold = product_month_sales['quantity'] or 0
@@ -6283,10 +6285,8 @@ def financial_details(request):
                         # Fallback to average purchase cost
                         avg_cost_result = PurchaseOrderItem.objects.filter(
                             product_id=product_id
-                        ).aggregate(
-                            avg_cost=Avg('unit_cost')
                         )
-                        avg_cost = avg_cost_result['avg_cost'] or Decimal('0')
+                        avg_cost = purchase_cost_per_base_unit(avg_cost_result)
                     
                     month_cogs += avg_cost * quantity_sold
         
@@ -6323,7 +6323,7 @@ def financial_details(request):
         'product__category__id', 'product__category__name'
     ).annotate(
         revenue=Sum(REVENUE_EXPR),
-        quantity=Sum('quantity')
+        quantity=Sum('base_quantity')
     ).order_by('-revenue')
     
     for cat_data in sales_by_category:
@@ -6349,7 +6349,7 @@ def financial_details(request):
                     product_id=product_id,
                     product__category_id=category_id
                 ).aggregate(
-                    quantity=Sum('quantity')
+                    quantity=Sum('base_quantity')
                 )
                 
                 product_quantity = product_sales['quantity'] or 0
@@ -6362,10 +6362,8 @@ def financial_details(request):
                         # Fallback to average purchase cost
                         avg_cost_result = PurchaseOrderItem.objects.filter(
                             product_id=product_id
-                        ).aggregate(
-                            avg_cost=Avg('unit_cost')
                         )
-                        avg_cost = avg_cost_result['avg_cost'] or Decimal('0')
+                        avg_cost = purchase_cost_per_base_unit(avg_cost_result)
                     
                     category_cogs += avg_cost * product_quantity
         
@@ -6398,7 +6396,7 @@ def financial_details(request):
         'product__id', 'product__name', 'product__sku'
     ).annotate(
         revenue=Sum(REVENUE_EXPR),
-        quantity=Sum('quantity'),
+        quantity=Sum('base_quantity'),
         avg_price=Avg('sale_price')
     ).order_by('-revenue')[:10]
     
@@ -6419,10 +6417,8 @@ def financial_details(request):
                 # Calculate using average cost
                 avg_cost_result = PurchaseOrderItem.objects.filter(
                     product_id=product_id
-                ).aggregate(
-                    avg_cost=Avg('unit_cost')
                 )
-                avg_cost = avg_cost_result['avg_cost'] or Decimal('0')
+                avg_cost = purchase_cost_per_base_unit(avg_cost_result)
                 product_cogs = avg_cost * quantity
         
         # If still no COGS, use estimated
@@ -7668,7 +7664,7 @@ def reorder_details(request):
             product=inventory.product,
             order__sale_date__gte=thirty_days_ago,
             order__store=inventory.store
-        ).aggregate(total_quantity=Sum('quantity'))['total_quantity'] or 0
+        ).aggregate(total_quantity=Sum('base_quantity'))['total_quantity'] or 0
         
         avg_daily_sales = total_sales / 30 if total_sales > 0 else 0
         
@@ -7725,7 +7721,7 @@ def reorder_details(request):
             product=inventory.product,
             order__sale_date__gte=thirty_days_ago,
             order__store=inventory.store
-        ).aggregate(total_quantity=Sum('quantity'))['total_quantity'] or 0
+        ).aggregate(total_quantity=Sum('base_quantity'))['total_quantity'] or 0
         
         if sales_last_month > 20:
             urgency = 'critical'

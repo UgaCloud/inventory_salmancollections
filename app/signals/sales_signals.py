@@ -3,150 +3,140 @@ from django.dispatch import receiver
 from django.db import transaction
 from django.db.models import Q
 from app.models.transactions import SalesItem
-from app.models.products import Inventory, ProductUnitPrice
+from app.models.products import Inventory, Product, ProductUnitPrice
 from app.models.transactions import StockMovement
 from app.models.transactions import InventoryBatch
 from datetime import date
 
+def _deduct_sold_stock(product, store, quantity, order, note):
+    """Take `quantity` BASE units of product out of store (FIFO batches)."""
+    from app.services.batches import draw_down_batches
+    draw_down_batches(product, store, quantity)
+
+    inventory, _ = Inventory.objects.select_for_update().get_or_create(product=product, store=store)
+    inventory.quantity_in_stock -= quantity
+    inventory.save()
+
+    StockMovement.objects.create(
+        product=product,
+        store=store,
+        transaction_type='OUT',
+        quantity=-quantity,
+        transaction_id=order.id,
+        note=note,
+        units_in_stock=inventory.quantity_in_stock,
+        user=getattr(order, 'recorded_by', 'system')
+    )
+
+
+def _return_sold_stock(product, store, quantity, order, note):
+    """Put `quantity` BASE units of product back into store."""
+    from app.views.salehelp import create_return_batch
+
+    inventory, _ = Inventory.objects.select_for_update().get_or_create(product=product, store=store)
+    inventory.quantity_in_stock += quantity
+    inventory.save()
+
+    create_return_batch(product, store, quantity)
+
+    StockMovement.objects.create(
+        product=product,
+        store=store,
+        transaction_type='IN',
+        quantity=quantity,
+        transaction_id=order.id,
+        note=note,
+        units_in_stock=inventory.quantity_in_stock,
+        user=getattr(order, 'recorded_by', 'system')
+    )
+
+
 @receiver(post_save, sender=SalesItem)
 def update_inventory_on_sale(sender, instance, created, **kwargs):
+    from app.views.salehelp import sold_base_quantity
+
+    order = instance.order
+    store = order.store
+    new_base = sold_base_quantity(instance)  # BASE UNITS
+
     with transaction.atomic():
-        unit_price = ProductUnitPrice.objects.filter(product=instance.product, unit=instance.unit).first()
-        
-        conversion_factor = unit_price.conversion_factor if unit_price else 1.0
-        
-        inventory, _ = Inventory.objects.get_or_create(
-            product=instance.product,
-            store=instance.order.store
-        )
-        
-        quantity_base = instance.quantity * conversion_factor
-        
         if created:
-            # FIFO: Deduct from oldest, non-expired batches first
-            batches = InventoryBatch.objects.filter(
-                Q(expiry_date__gte=date.today()) | Q(expiry_date__isnull=True),product=instance.product,
-                store=instance.order.store,
-                remaining_quantity__gt=0,
-                
-            ).order_by('expiry_date', 'received_date')
-            to_deduct = quantity_base
-            
-            for batch in batches:
-                print(f"Batch {batch.id}")
-                if batch.remaining_quantity >= to_deduct:
-                    batch.remaining_quantity -= to_deduct
-                    batch.save()
-                    break
-                else:
-                    to_deduct -= batch.remaining_quantity
-                    batch.remaining_quantity = 0
-                    batch.save()
-            
-            inventory.quantity_in_stock -= quantity_base
-            inventory.save()
-            
-            StockMovement.objects.create(
-                product=instance.product,
-                store=instance.order.store,
-                transaction_type='OUT',
-                quantity=-quantity_base,
-                transaction_id=instance.order.id,
-                note='Sale',
-                units_in_stock=inventory.quantity_in_stock,
-                user=getattr(instance.order, 'recorded_by', 'system')
-            )
-        else:
-            if hasattr(instance, '_old_quantity'):
-                diff = instance.quantity - instance._old_quantity
-                diff_base = diff * conversion_factor
-                
-                if diff_base > 0:
-                    batches = InventoryBatch.objects.filter(
-                        product=instance.product,
-                        store=instance.order.store,
-                        remaining_quantity__gt=0,
-                        expiry_date__gte=date.today()
-                    ).order_by('expiry_date', 'received_date')
-                    to_deduct = diff_base
-                    
-                    for batch in batches:
-                        if batch.remaining_quantity >= to_deduct:
-                            batch.remaining_quantity -= to_deduct
-                            batch.save()
-                            break
-                        else:
-                            to_deduct -= batch.remaining_quantity
-                            batch.remaining_quantity = 0
-                            batch.save()
-                    
-                    inventory.quantity_in_stock -= diff_base
-                    inventory.save()
-                    
-                    StockMovement.objects.create(
-                        product=instance.product,
-                        store=instance.order.store,
-                        transaction_type='OUT',
-                        quantity=-diff_base,
-                        transaction_id=instance.order.id,
-                        note='Sale (update)',
-                        units_in_stock=inventory.quantity_in_stock,
-                        user=getattr(instance.order, 'recorded_by', 'system')
-                    )
-                elif diff_base < 0:
-                    batches = InventoryBatch.objects.filter(
-                        product=instance.product,
-                        store=instance.order.store
-                    ).order_by('-expiry_date', '-received_date')
-                    to_return = -diff_base
-                    
-                    for batch in batches:
-                        batch.remaining_quantity += to_return
-                        batch.save()
-                        break
-                    
-                    inventory.quantity_in_stock -= diff_base
-                    inventory.save()
-                    
-                    StockMovement.objects.create(
-                        product=instance.product,
-                        store=instance.order.store,
-                        transaction_type='IN',
-                        quantity=-diff_base,
-                        transaction_id=instance.order.id,
-                        note='Sale (update, return)',
-                        units_in_stock=inventory.quantity_in_stock,
-                        user=getattr(instance.order, 'recorded_by', 'system')
-                    )
+            if new_base:
+                _deduct_sold_stock(instance.product, store, new_base, order, 'Sale')
+            return
+
+        if not hasattr(instance, '_old_base'):
+            return
+        # Cancelling a line/sale returns stock in return_stock_to_inventory()
+        if instance.is_cancelled or instance._old_cancelled:
+            return
+
+        old_base = instance._old_base
+        if instance._old_product_id != instance.product_id:
+            # Product swapped: give the old product back in full, take the
+            # new one in full (previously the old product was never restored)
+            old_product = Product.objects.get(pk=instance._old_product_id)
+            if old_base:
+                _return_sold_stock(old_product, store, old_base, order, 'Sale (update, product changed)')
+            if new_base:
+                _deduct_sold_stock(instance.product, store, new_base, order, 'Sale (update, product changed)')
+            return
+
+        # Same product: compare in BASE units, so a unit change (2 Carton ->
+        # 2 Piece) is a real change even though the typed quantity is equal
+        diff = new_base - old_base
+        if diff > 0:
+            _deduct_sold_stock(instance.product, store, diff, order, 'Sale (update)')
+        elif diff < 0:
+            _return_sold_stock(instance.product, store, -diff, order, 'Sale (update, return)')
+
 
 @receiver(pre_save, sender=SalesItem)
-def store_old_quantity_sales(sender, instance, **kwargs):
-    if instance.pk:
-        try:
-            old_instance = SalesItem.objects.get(pk=instance.pk)
-            instance._old_quantity = old_instance.quantity
-        except SalesItem.DoesNotExist:
-            instance._old_quantity = 0
-    else:
-        instance._old_quantity = 0
+def store_old_sale_line(sender, instance, **kwargs):
+    """Remember what this line took out of stock before the edit."""
+    from app.views.salehelp import sold_base_quantity
+
+    if not instance.pk:
+        return
+    old = SalesItem.objects.filter(pk=instance.pk).first()
+    if old is None:
+        return
+    instance._old_product_id = old.product_id
+    instance._old_base = sold_base_quantity(old)
+    instance._old_cancelled = old.is_cancelled
 
 @receiver(post_delete, sender=SalesItem)
 def update_inventory_on_sale_delete(sender, instance, **kwargs):
+    # Stock for cancelled sales/items was already returned by
+    # return_stock_to_inventory(); returning it again would double-count.
+    if instance.is_cancelled or instance.order.is_cancelled:
+        return
+
+    from app.views.salehelp import create_return_batch, sold_base_quantity
+
+    returned_qty = sold_base_quantity(instance)  # BASE UNITS, not the UI quantity
+    if not returned_qty:
+        return
+
     with transaction.atomic():
-        inventory = Inventory.objects.filter(
+        inventory = Inventory.objects.select_for_update().filter(
             product=instance.product,
             store=instance.order.store
         ).first()
-        
+
         if inventory:
-            inventory.quantity_in_stock += instance.quantity
+            inventory.quantity_in_stock += returned_qty
             inventory.save()
-            
+
+            # Keep batches in step with inventory so transfers can still
+            # draw on this stock (apply_inventory_changes uses batches).
+            create_return_batch(instance.product, instance.order.store, returned_qty)
+
             StockMovement.objects.create(
                 product=instance.product,
                 store=instance.order.store,
                 transaction_type='IN',
-                quantity=instance.quantity,
+                quantity=returned_qty,
                 transaction_id=instance.order.id,
                 note='Sale (delete)',
                 units_in_stock=inventory.quantity_in_stock,

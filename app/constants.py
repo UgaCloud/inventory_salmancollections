@@ -63,10 +63,29 @@ PAYMENT_STATUS = [
 
 CASHFLOW_TYPES = [
         ('SALE', 'Sale'),
+        ('PAYMENT', 'Customer payment'),
+        ('REFUND', 'Refund'),
         ('PURCHASE', 'Purchase'),
         ('EXPENSE', 'Expense'),
         ('DEPOSIT', 'Deposit'),
         ('WITHDRAWAL', 'Withdrawal'),
+        ('BANK', 'Other bank transaction'),
+    ]
+
+# What a cash flow entry was generated from (app/services/cash_flows.py)
+CASHFLOW_SOURCES = [
+        ('sale', 'Sale'),
+        ('sale_cancel', 'Cancelled sale'),
+        ('payment', 'Customer payment'),
+        ('purchase', 'Purchase order'),
+        ('expense', 'Expense'),
+        ('bank', 'Bank transaction'),
+    ]
+
+# Where the money of a bank deposit / withdrawal comes from or goes to
+BANK_MONEY_SOURCES = [
+        ('TILL', 'Cash from / to a store till'),
+        ('EXTERNAL', 'New money in / money taken out of the business'),
     ]
 
 TRANSACTION_TYPES = [

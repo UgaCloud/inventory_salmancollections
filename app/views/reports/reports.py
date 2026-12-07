@@ -215,12 +215,12 @@ class InventoryReports:
             recent_sales = SalesOrderItem.objects.filter(
                 product=product,
                 sales_order__created_at__range=[start_date, end_date]
-            ).aggregate(total_sales=Sum('quantity'))['total_sales'] or 0
+            ).aggregate(total_sales=Sum('base_quantity'))['total_sales'] or 0
             
             recent_purchases = PurchaseOrderItem.objects.filter(
                 product=product,
                 purchase_order__created_at__range=[start_date, end_date]
-            ).aggregate(total_purchases=Sum('quantity'))['total_purchases'] or 0
+            ).aggregate(total_purchases=Sum('base_quantity'))['total_purchases'] or 0
             
             # Calculate daily averages
             daily_sales_avg = recent_sales / days
@@ -368,7 +368,7 @@ class InventoryReports:
                 stock_transfer=transfer
             ).aggregate(
                 total_items=Count('id'),
-                total_quantity=Sum('quantity')
+                total_quantity=Sum('base_quantity')
             )
             
             report_data.append({

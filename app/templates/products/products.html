@@ -137,6 +137,37 @@
                     </select>
                 </div>
                 
+                {% if compatibility_groups %}
+                <!-- Fits (compatibility) Filter with Search -->
+                <div class="dropdown-search-container" style="max-width: 190px; position: relative;">
+                    <div class="dropdown-search-input" data-filter="fits" onclick="toggleDropdown(this)">
+                        <span class="dropdown-selected-value" id="selectedFitsText">Fits anything</span>
+                        <i class="ti ti-chevron-down dropdown-arrow"></i>
+                    </div>
+                    <div class="dropdown-search-menu" id="fitsDropdown" style="display: none;">
+                        <div class="dropdown-search-header">
+                            <i class="ti ti-search"></i>
+                            <input type="text" class="dropdown-search-field" placeholder="Search..." onkeyup="filterDropdownOptions(this, 'fits')">
+                        </div>
+                        <div class="dropdown-search-options">
+                            <div class="dropdown-search-option" data-value="" data-selected="true" onclick="selectDropdownOption(this, 'fits')">Fits anything</div>
+                            {% for type_name, values in compatibility_groups %}
+                            <div class="px-3 pt-2 pb-1 fs-12 text-muted text-uppercase">{{ type_name }}</div>
+                            {% for v in values %}
+                            <div class="dropdown-search-option" data-value="{{ v.pk }}" onclick="selectDropdownOption(this, 'fits')">{{ v.name }}</div>
+                            {% endfor %}
+                            {% endfor %}
+                        </div>
+                    </div>
+                    <select id="fitsFilter" class="form-select form-select-sm" style="display: none;">
+                        <option value="">Fits anything</option>
+                        {% for type_name, values in compatibility_groups %}{% for v in values %}
+                        <option value="{{ v.pk }}">{{ v.name }}</option>
+                        {% endfor %}{% endfor %}
+                    </select>
+                </div>
+                {% endif %}
+
                 <!-- Status Filter with Search -->
                 <div class="dropdown-search-container" style="max-width: 130px; position: relative;">
                     <div class="dropdown-search-input" data-filter="status" onclick="toggleDropdown(this)">
@@ -202,10 +233,9 @@
                                     <span class="checkmarks"></span>
                                 </label>
                             </th>
-                            <th>SKU</th>
-                            <th>Product Name</th>
-                            <th>Category</th>
-                            <th>Brand</th>
+                            <th>Product / SKU</th>
+                            <th>Category / Brand</th>
+                            {% if compatibility_groups %}<th>Fits</th>{% endif %}
                             <th>Available Stock</th>
                             <th>Base Price (Unit)</th>
                             <th>Status</th>
@@ -367,8 +397,8 @@
                         </div>
                         <form method="post" action="{% url 'add_products_page' %}" id="add-product-form">
                             {% csrf_token %}
-                            <div class="modal-body">
-                                {{ form|crispy }}
+                            <div class="modal-body product-modal-body">
+                                {% include 'products/_product_form_fields.html' with f=form %}
                             </div>
                             <div class="modal-footer">
                                 <button type="button" class="btn me-2 btn-secondary fs-13 fw-medium p-2 px-3 shadow-none" data-bs-dismiss="modal">Cancel</button>
@@ -381,23 +411,23 @@
         </div>
     </div>
 
-    <!-- Edit Product Modals -->
-    {% for product_data in products %}
-    <div class="modal fade" id="edit-product-modal-{{ product_data.product.id }}" tabindex="-1" aria-hidden="true">
+    <!-- Edit Product Modal: one shared modal, filled from allProducts when opened -->
+    <div class="modal fade" id="edit-product-modal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered modal-lg">
             <div class="modal-content">
                 <div class="page-wrapper-new p-0">
                     <div class="content">
                         <div class="modal-header">
                             <div class="page-title">
-                                <h4>Edit Product - {{ product_data.product.name }}</h4>
+                                <h4>Edit Product - <span id="edit-product-title"></span></h4>
                             </div>
                             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                         </div>
-                        <form method="post" action="{% url 'edit_product_page' product_data.product.id %}">
+                        <form method="post" action="" id="edit-product-form"
+                              data-url-template="{% url 'edit_product_page' 0 %}">
                             {% csrf_token %}
-                            <div class="modal-body">
-                                {{ product_data.edit_form|crispy }}
+                            <div class="modal-body product-modal-body">
+                                {% include 'products/_product_form_fields.html' with f=edit_form %}
                             </div>
                             <div class="modal-footer">
                                 <button type="button" class="btn me-2 btn-secondary fs-13 fw-medium p-2 px-3 shadow-none" data-bs-dismiss="modal">Cancel</button>
@@ -409,7 +439,6 @@
             </div>
         </div>
     </div>
-    {% endfor %}
 
     <!-- Bulk Upload Product Modal -->
     <div class="modal fade" id="bulk-upload-product-modal">
@@ -432,6 +461,13 @@
                                     <div class="form-text">
                                         <a href="{% url 'download_product_template' %}" class="text-primary">Download the template</a> and fill in your products.
                                     </div>
+                                    <ul class="fs-13 text-muted ps-3 mt-2 mb-0">
+                                        <li>Existing products (same SKU, or same name) are updated; new ones are added.</li>
+                                        <li><code>compatible_with</code>: what the product fits, e.g. <code>Vehicle: Bajaj Boxer; Pipe size: 1/2 inch</code>. New types and values are created.</li>
+                                        <li>If any row has a problem, nothing is imported.</li>
+                                    </ul>
+                                    <div>
+                                    </div>
                                 </div>
                             </div>
                             <div class="modal-footer">
@@ -445,9 +481,51 @@
         </div>
     </div>
 
+<style>
+    /* Keep the add/edit product modals within the screen: the body scrolls,
+       the title and the Cancel/Save buttons stay visible */
+    .product-modal-body { max-height: calc(100vh - 220px); overflow-y: auto; }
+    .product-modal-body textarea { min-height: 0; }
+    /* the theme gives .content a page-height min-height; not wanted in a modal */
+    #add-product .content, #edit-product-modal .content { min-height: 0; }
+</style>
 <script>
 // Global variables
 let allProducts = {{ products_json|safe }};
+
+// Fill the shared edit modal with the product whose edit icon was clicked
+document.addEventListener('DOMContentLoaded', function () {
+    const modal = document.getElementById('edit-product-modal');
+    if (!modal) return;
+    modal.addEventListener('show.bs.modal', function (event) {
+        const trigger = event.relatedTarget;
+        const id = trigger ? parseInt(trigger.getAttribute('data-product-id'), 10) : NaN;
+        const product = allProducts.find(p => p.id === id);
+        if (!product) return;
+        const form = document.getElementById('edit-product-form');
+        form.action = form.dataset.urlTemplate.replace(/\/0(\/?)$/, '/' + id + '$1');
+        document.getElementById('edit-product-title').textContent = product.name;
+        const set = (name, value) => {
+            const el = form.querySelector('#edit_' + name);
+            if (el) el.value = value == null ? '' : value;
+        };
+        set('name', product.name);
+        set('sku', product.sku);
+        set('brand', product.brand);
+        set('description', product.description);
+        set('barcode', product.barcode);
+        set('category', product.category_id);
+        const active = form.querySelector('#edit_is_active');
+        if (active) active.checked = !!product.is_active;
+        // What it fits: select this product's values (otherwise saving would clear them)
+        const fits = form.querySelector('#edit_compatible_with');
+        if (fits) {
+            const ids = (product.fits || []).map(String);
+            Array.from(fits.options).forEach(o => { o.selected = ids.includes(o.value); });
+        }
+        if (window.jQuery) jQuery(form.querySelectorAll('#edit_category, #edit_compatible_with')).trigger('change');  // select2
+    });
+});
 let currentPage = 1;
 let itemsPerPage = 25;
 let filteredProducts = [];
@@ -474,19 +552,27 @@ function initializeProducts() {
     }, 100);
 }
 
+// The Fits filter only exists once compatibility is set up
+function fitsFilterValue() {
+    const el = document.getElementById('fitsFilter');
+    return el ? el.value : '';
+}
+
 // Filter products based on search and filters
 function filterProducts() {
     const searchTerm = document.getElementById('searchInput').value.toLowerCase().trim();
     const category = document.getElementById('categoryFilter').value;
     const brand = document.getElementById('brandFilter').value;
     const status = document.getElementById('statusFilter').value;
+    const fits = fitsFilterValue();
     
     filteredProducts = allProducts.filter(product => {
         // Search filter
         const matchesSearch = searchTerm === '' || 
             (product.name && product.name.toLowerCase().includes(searchTerm)) ||
             (product.sku && product.sku.toLowerCase().includes(searchTerm)) ||
-            (product.brand && product.brand.toLowerCase().includes(searchTerm));
+            (product.brand && product.brand.toLowerCase().includes(searchTerm)) ||
+            (product.fits_text && product.fits_text.toLowerCase().includes(searchTerm));
         
         // Category filter
         const matchesCategory = category === '' || 
@@ -494,12 +580,15 @@ function filterProducts() {
         
         // Brand filter
         const matchesBrand = brand === '' || product.brand === brand;
+
+        // Fits (compatibility) filter
+        const matchesFits = fits === '' || (product.fits || []).includes(parseInt(fits, 10));
         
         // Status filter
         const matchesStatus = status === '' || 
             (status === 'active' ? product.is_active : !product.is_active);
         
-        return matchesSearch && matchesCategory && matchesBrand && matchesStatus;
+        return matchesSearch && matchesCategory && matchesBrand && matchesStatus && matchesFits;
     });
     
     // Reset to first page
@@ -531,6 +620,27 @@ function displayCurrentPage() {
         `Showing ${startIndex} to ${endIndex} of ${filteredProducts.length} products`;
 }
 
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text == null ? '' : String(text);
+    return div.innerHTML.replace(/"/g, '&quot;');
+}
+
+// Fits column: the first few values as badges, the rest behind "+N more"
+// (hover lists everything, with its type)
+const FITS_SHOWN = 3;
+function fitsDisplay(product) {
+    const fits = product.fits_list || [];
+    if (!fits.length) return '<span class="text-muted">-</span>';
+    const badge = ([type, name]) =>
+        `<span class="badge bg-light text-dark border fw-normal fs-11 me-1 mb-1" title="${escapeHtml(type)}">${escapeHtml(name)}</span>`;
+    const all = fits.map(([type, name]) => `${type}: ${name}`).join('\n');
+    const more = fits.length > FITS_SHOWN
+        ? `<span class="badge bg-secondary-transparent fw-normal fs-11 mb-1" title="${escapeHtml(all)}">+${fits.length - FITS_SHOWN} more</span>`
+        : '';
+    return `<div class="d-flex flex-wrap">${fits.slice(0, FITS_SHOWN).map(badge).join('')}${more}</div>`;
+}
+
 // Render table rows
 function renderTableRows(products) {
     const tbody = document.getElementById('tableBody');
@@ -539,7 +649,7 @@ function renderTableRows(products) {
     if (products.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="9" class="text-center py-4">
+                <td colspan="${document.querySelectorAll('#productsTable thead th').length}" class="text-center py-4">
                     <div class="empty-state">
                         <i class="ti ti-package fs-48 text-muted mb-3"></i>
                         <h5 class="text-muted">No products found</h5>
@@ -563,8 +673,10 @@ function renderTableRows(products) {
             '<span class="badge table-badge bg-success fw-medium fs-10">Active</span>' : 
             '<span class="badge table-badge bg-danger fw-medium fs-10">Inactive</span>';
         
-        // Category display
-        const categoryDisplay = product.category_name || '<span class="text-muted">No Category</span>';
+        // Category with the brand under it
+        const categoryDisplay = `
+            <div>${product.category_name ? escapeHtml(product.category_name) : '<span class="text-muted">No Category</span>'}</div>
+            <div class="fs-12 text-muted">${product.brand ? escapeHtml(product.brand) : 'No brand'}</div>`;
         
         row.innerHTML = `
             <td>
@@ -573,26 +685,26 @@ function renderTableRows(products) {
                     <span class="checkmarks"></span>
                 </label>
             </td>
-            <td>${product.sku || ''}</td>
             <td>
                 <div class="d-flex align-items-center">
-                    <a href="/product_details/${product.id}/">${product.name}</a>
+                    <a href="/product_details/${product.id}/" class="fw-medium">${escapeHtml(product.name)}</a>
                     ${product.unit_count > 0 ? 
                         `<span class="badge bg-info ms-2" title="${product.unit_count} unit${product.unit_count > 1 ? 's' : ''}">
                             ${product.unit_count}U
                         </span>` : ''}
                 </div>
+                <div class="fs-12 text-muted">${escapeHtml(product.sku || '')}</div>
             </td>
             <td>${categoryDisplay}</td>
-            <td>${product.brand || '-'}</td>
+            {% if compatibility_groups %}<td class="fits-cell">${fitsDisplay(product)}</td>{% endif %}
             <td>
                 <a href="javascript:void(0);" 
                    class="view-stock-link fw-bold text-decoration-none ${stockColorClass}"
                    data-bs-toggle="modal" 
                    data-bs-target="#viewStockModal"
                    data-product-id="${product.id}"
-                   data-product-name="${product.name}"
-                   data-sku="${product.sku || ''}">
+                   data-product-name="${escapeHtml(product.name)}"
+                   data-sku="${escapeHtml(product.sku || '')}">
                     ${product.total_available_stock}
                     <i data-feather="chevron-right" class="feather-12"></i>
                 </a>
@@ -604,8 +716,8 @@ function renderTableRows(products) {
                        data-bs-toggle="modal" 
                        data-bs-target="#viewUnitsModal"
                        data-product-id="${product.id}"
-                       data-product-name="${product.name}"
-                       data-sku="${product.sku || ''}">
+                       data-product-name="${escapeHtml(product.name)}"
+                       data-sku="${escapeHtml(product.sku || '')}">
                         UGX ${parseFloat(product.default_price || 0).toLocaleString()}/- 
                         
                     </a>
@@ -622,7 +734,8 @@ function renderTableRows(products) {
                        href="#" 
                        title="Edit"
                        data-bs-toggle="modal" 
-                       data-bs-target="#edit-product-modal-${product.id}">
+                       data-bs-target="#edit-product-modal"
+                       data-product-id="${product.id}">
                         <i data-feather="edit" class="feather-edit"></i>
                     </a>
                 </div>
@@ -723,6 +836,12 @@ function clearAllFilters() {
     document.getElementById('categoryFilter').value = '';
     document.getElementById('brandFilter').value = '';
     document.getElementById('statusFilter').value = '';
+    if (document.getElementById('fitsFilter')) {
+        document.getElementById('fitsFilter').value = '';
+        document.getElementById('selectedFitsText').textContent = 'Fits anything';
+        document.querySelectorAll('#fitsDropdown .dropdown-search-option').forEach(opt => opt.removeAttribute('data-selected'));
+        document.querySelector('#fitsDropdown .dropdown-search-option[data-value=""]')?.setAttribute('data-selected', 'true');
+    }
     
     // Update displayed text
     document.getElementById('selectedCategoryText').textContent = 'All Categories';
@@ -756,7 +875,7 @@ function toggleClearFiltersButton() {
     const status = document.getElementById('statusFilter').value;
     
     const clearBtn = document.getElementById('clearFiltersBtn');
-    clearBtn.style.display = search || category || brand || status ? 'flex' : 'none';
+    clearBtn.style.display = search || category || brand || status || fitsFilterValue() ? 'flex' : 'none';
 }
 
 // Debounced filter function
@@ -1272,6 +1391,9 @@ document.addEventListener('DOMContentLoaded', function() {
 }
 
 /* Responsive */
+/* Fits column: wrap badges instead of widening the table */
+#productsTable td.fits-cell { min-width: 160px; max-width: 260px; white-space: normal; }
+
 @media (max-width: 768px) {
     .card-header .d-flex {
         flex-direction: column;

@@ -25,6 +25,42 @@ class UnitOfMeasure(models.Model):
         return self.name
 
 
+class CompatibilityType(models.Model):
+    """
+    What a business matches its products against, set up per business:
+    "Vehicle" for a spares shop; "Pipe size", "Thread" or "Tool brand" for a
+    hardware shop; "Phone model" for an accessories shop.
+    """
+    name = models.CharField(max_length=60, unique=True)
+    description = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+
+class CompatibilityValue(models.Model):
+    """One thing a product can fit: "Bajaj Boxer 2015-2020", "1/2 inch", "M8"."""
+    type = models.ForeignKey(CompatibilityType, on_delete=models.CASCADE, related_name='values')
+    name = models.CharField(max_length=120)
+
+    class Meta:
+        ordering = ['type__name', 'name']
+        constraints = [models.UniqueConstraint(fields=['type', 'name'], name='unique_compatibility_value')]
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        self.name = (self.name or '').strip()
+        if self.type_id and CompatibilityValue.objects.filter(
+                type_id=self.type_id, name__iexact=self.name).exclude(pk=self.pk).exists():
+            raise ValidationError({'name': f'"{self.name}" already exists under {self.type}.'})
+
+    def __str__(self):
+        return f'{self.type.name}: {self.name}'
+
+
 class Product(models.Model):
     name = models.CharField(max_length=255)
     sku = models.CharField(max_length=100, unique=True, blank=True)  
@@ -32,6 +68,9 @@ class Product(models.Model):
     description = models.TextField(blank=True, null=True)
     barcode = models.CharField(max_length=100, unique=True, blank=True, null=True)
     category = models.ForeignKey(Category, on_delete=models.SET_NULL, null=True, blank=True, related_name='products')
+    # What the product fits (vehicles, sizes, models...; see CompatibilityType)
+    compatible_with = models.ManyToManyField(CompatibilityValue, blank=True, related_name='products',
+                                             verbose_name='Fits / compatible with')
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -155,7 +194,11 @@ class Product(models.Model):
     @property
     def total_sales_quantity(self):
         """Total sales quantity IN BASE UNITS"""
-        return sum(item.base_quantity for item in self.salesorderitem_set.all())  # FIXED: base_quantity
+        # SalesItem has no related_name (there is no salesorderitem_set);
+        # cancelled lines returned their stock, so they don't count.
+        from app.models.transactions import SalesItem
+        return SalesItem.objects.filter(product=self, is_cancelled=False).aggregate(
+            total=Sum('base_quantity'))['total'] or 0
 
     @property
     def total_purchase_quantity(self):
@@ -206,18 +249,84 @@ class Product(models.Model):
 
 
 class ProductUnitPrice(models.Model):
+    RETAIL = 'RETAIL'
+    WHOLESALE = 'WHOLESALE'
+    PRICE_LEVEL_CHOICES = [(RETAIL, 'Retail'), (WHOLESALE, 'Wholesale')]
+
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="unit_prices")
     unit = models.ForeignKey(UnitOfMeasure, on_delete=models.CASCADE)
     conversion_factor = models.DecimalField(max_digits=10, decimal_places=0, default=1)
     price = models.DecimalField(max_digits=10, decimal_places=0)
-    
+    # Each unit has a Retail price and may also have a Wholesale price.
+    # Retail is the product's standard price (e.g. the base price).
+    price_level = models.CharField(max_length=10, choices=PRICE_LEVEL_CHOICES, default=RETAIL)
+
     class Meta:
-        unique_together = ('product', 'unit')
-        ordering = ['conversion_factor']  # Base unit should be first (CF=1)
+        unique_together = ('product', 'unit', 'price_level')
+        # Base unit (CF=1) first; within a unit Retail sorts before Wholesale,
+        # so .first() on a product/unit/base-unit query returns the Retail row
+        ordering = ['conversion_factor', 'price_level']
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        errors = {}
+        if self.conversion_factor is not None and self.conversion_factor < 1:
+            errors['conversion_factor'] = 'The conversion factor must be 1 or more (1 = the base unit).'
+        if self.price is not None and self.price < 0:
+            errors['price'] = 'The price cannot be negative.'
+        if self.product_id and self.unit_id and self.conversion_factor is not None and 'conversion_factor' not in errors:
+            others = ProductUnitPrice.objects.filter(product_id=self.product_id).exclude(pk=self.pk)
+            # Both price levels of a unit convert the same way
+            sibling = self.conversion_factor_conflict()
+            if sibling:
+                errors['conversion_factor'] = (
+                    f'The {sibling.get_price_level_display()} price of {self.unit.name} uses a conversion factor of '
+                    f'{sibling.conversion_factor:.0f}. Retail and Wholesale prices of a unit must use the same '
+                    'conversion factor.')
+            elif self.conversion_factor == 1:
+                base = others.filter(conversion_factor=1).exclude(unit_id=self.unit_id).select_related('unit').first()
+                if base:
+                    errors['conversion_factor'] = (
+                        f'{base.unit} is already the base unit (conversion factor 1) of this product.')
+        if errors:
+            raise ValidationError(errors)
 
     def __str__(self):
-        return f"{self.product.name} - {self.unit.name} ({self.price}/-)"
-    
+        level = f", {self.get_price_level_display()}" if self.price_level != self.RETAIL else ""
+        return f"{self.product.name} - {self.unit.name} ({self.price}/-{level})"
+
+    @classmethod
+    def for_unit(cls, product, unit, price_level=None):
+        """
+        The price row for this product and unit: the requested level if set
+        up, otherwise Retail (or whichever level exists). Both levels of a
+        unit share one conversion factor, so either gives the conversion.
+        Raises DoesNotExist when the unit is not set up for the product.
+        """
+        rows = cls.objects.filter(product=product, unit=unit)
+        row = (rows.filter(price_level=price_level).first() if price_level else None) or rows.first()
+        if row is None:
+            raise cls.DoesNotExist(f"No price set up for {product} in {unit}")
+        return row
+
+    @classmethod
+    def one_per_unit(cls, product):
+        """One row per unit (the Retail one where it exists), for screens that
+        pick a unit but not a price level (purchases, transfers)."""
+        rows, seen = [], set()
+        for row in cls.objects.filter(product=product).select_related('unit'):
+            if row.unit_id not in seen:
+                seen.add(row.unit_id)
+                rows.append(row)
+        return rows
+
+    def conversion_factor_conflict(self):
+        """The other level of this unit, if it uses a different conversion factor."""
+        if not self.product_id or not self.unit_id:
+            return None
+        return (ProductUnitPrice.objects.filter(product_id=self.product_id, unit_id=self.unit_id)
+                .exclude(pk=self.pk).exclude(conversion_factor=self.conversion_factor).first())
+
     # def clean(self):
     #     if self.conversion_factor <= 0:
     #         raise ValidationError("Conversion factor must be positive")
@@ -236,6 +345,12 @@ class ProductUnitPrice(models.Model):
     def save(self, *args, **kwargs):
         if self.conversion_factor <= 0:
             raise ValidationError("Conversion factor must be greater than 0")
+        other = self.conversion_factor_conflict()
+        if other:
+            raise ValidationError(
+                f"The {other.get_price_level_display()} price of {self.unit.name} for {self.product.name} uses a "
+                f"conversion factor of {other.conversion_factor}; both levels must use the same conversion factor."
+            )
         
         # REMOVED: single base unit enforcement
         # if self.conversion_factor == 1:

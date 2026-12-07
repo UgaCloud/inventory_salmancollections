@@ -25,7 +25,7 @@ def get_total_quantity_transferred(product_id=None, from_date=None, to_date=None
         qs = qs.filter(stock_transfer__transfer_date__gte=from_date)
     if to_date:
         qs = qs.filter(stock_transfer__transfer_date__lte=to_date)
-    return qs.aggregate(total=Sum('quantity'))['total'] or 0
+    return qs.aggregate(total=Sum('base_quantity'))['total'] or 0
 
 def get_pending_transfer_requests():
     return TransferRequest.objects.filter(status='pending').order_by('-request_date')

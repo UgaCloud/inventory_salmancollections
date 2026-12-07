@@ -1,6 +1,6 @@
 {% extends 'basic/base.html' %}
 {% load static %}
-{% load crispy_forms_tags %}
+{% load crispy_forms_tags humanize %}
 
 {% block content %}
     <div class="page-header">
@@ -61,8 +61,13 @@
                                 <td>{{forloop.counter}}</td>
                                 <td>{{tx.bank_account}}</td>
                                 <td>{{tx.date}}</td>
-                                <td>{{tx.amount}}</td>
-                                <td>{{tx.get_transaction_type_display}}</td>
+                                <td>{{tx.amount|floatformat:0|intcomma}}</td>
+                                <td>
+                                    {{tx.get_transaction_type_display}}
+                                    {% if tx.transaction_type == 'DEPOSIT' or tx.transaction_type == 'WITHDRAWAL' %}
+                                    <div class="fs-12 text-muted">{% if tx.money_source == 'TILL' %}{% if tx.transaction_type == 'DEPOSIT' %}from{% else %}to{% endif %} {{ tx.store.name }} till{% else %}{% if tx.transaction_type == 'DEPOSIT' %}new money in{% else %}taken out of the business{% endif %}{% endif %}</div>
+                                    {% endif %}
+                                </td>
                                 <td>{{tx.reference|default:'-'}}</td>
                                 <td>{{tx.user}}</td>
                                 <td>{{tx.note|default:'-'}}</td>
@@ -74,6 +79,8 @@
                                            data-bs-target="#add-banktransaction"
                                            data-edit-url="{% url 'edit_banktransaction_page' tx.id %}"
                                            data-bank-account="{{ tx.bank_account.id }}"
+                                           data-store="{{ tx.store_id }}"
+                                           data-money-source="{{ tx.money_source }}"
                                            data-date="{{ tx.date }}"
                                            data-amount="{{ tx.amount }}"
                                            data-transaction-type="{{ tx.transaction_type }}"
@@ -166,6 +173,9 @@ document.addEventListener('DOMContentLoaded', function() {
     const referenceInput = form.querySelector('[name="reference"]');
     const userInput = form.querySelector('[name="user"]');
     const noteInput = form.querySelector('[name="note"]');
+    const storeInput = form.querySelector('[name="store"]');
+    const sourceInput = form.querySelector('[name="money_source"]');
+    const addUrl = form.getAttribute('action');
 
     editButtons.forEach(function(btn) {
         btn.addEventListener('click', function(e) {
@@ -178,6 +188,8 @@ document.addEventListener('DOMContentLoaded', function() {
             if (referenceInput) referenceInput.value = btn.getAttribute('data-reference');
             if (userInput) userInput.value = btn.getAttribute('data-user');
             if (noteInput) noteInput.value = btn.getAttribute('data-note');
+            if (storeInput) storeInput.value = btn.getAttribute('data-store');
+            if (sourceInput) sourceInput.value = btn.getAttribute('data-money-source');
             const modalTitle = modal.querySelector('.modal-header .page-title h4');
             if (modalTitle) modalTitle.textContent = 'Edit Bank Transaction';
             const submitBtn = form.querySelector('button[type="submit"]');
@@ -186,7 +198,7 @@ document.addEventListener('DOMContentLoaded', function() {
     });
     modal.addEventListener('hidden.bs.modal', function () {
         form.reset();
-        form.action = '';
+        form.action = addUrl;
         const modalTitle = modal.querySelector('.modal-header .page-title h4');
         if (modalTitle) modalTitle.textContent = 'Add Bank Transaction';
         const submitBtn = form.querySelector('button[type="submit"]');

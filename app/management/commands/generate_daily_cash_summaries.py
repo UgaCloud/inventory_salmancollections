@@ -1,34 +1,40 @@
-from django.core.management.base import BaseCommand
+from datetime import timedelta
+
+from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
-from app.models.finance import CashFlow, DailyCashSummary
+from django.utils.dateparse import parse_date
+
+from app.models.finance import DailyCashSummary
 from app.models.products import StoreLocation
-from django.db.models import Sum
+from app.services.daily_cash import close_day
+
 
 class Command(BaseCommand):
-    help = 'Generate daily cash summaries for all stores.'
+    help = (
+        "Write each active store's daily cash summary (cash only) for a day: "
+        "yesterday by default, by local date. Runs nightly from cron. A day an "
+        "admin already closed with a cash count is left alone."
+    )
+
+    def add_arguments(self, parser):
+        parser.add_argument('--date', help='Day to summarise, YYYY-MM-DD (default: yesterday)')
 
     def handle(self, *args, **options):
-        today = timezone.now().date()
-        stores = StoreLocation.objects.filter(is_active=True)
-        for store in stores:
-            # Opening balance: closing balance of previous day, or 0 if none
-            prev_summary = DailyCashSummary.objects.filter(store=store, date=today - timezone.timedelta(days=1)).first()
-            opening_balance = prev_summary.closing_balance if prev_summary else 0
-            # Sum all cash flows for today
-            cashflows = CashFlow.objects.filter(store=store, date=today)
-            total_flow = cashflows.aggregate(total=Sum('amount'))['total'] or 0
-            calculated_balance = opening_balance + total_flow
-            # Closing balance: can be set to calculated_balance, or allow manual entry later
-            closing_balance = calculated_balance
-            summary, created = DailyCashSummary.objects.update_or_create(
-                store=store, date=today,
-                defaults={
-                    'opening_balance': opening_balance,
-                    'closing_balance': closing_balance,
-                    'calculated_balance': calculated_balance,
-                    'note': '',
-                }
-            )
+        if options.get('date'):
+            day = parse_date(options['date'])
+            if not day:
+                raise CommandError('--date must be YYYY-MM-DD')
+        else:
+            day = timezone.localdate() - timedelta(days=1)
+        if day > timezone.localdate():
+            raise CommandError("Can't summarise a day that hasn't happened yet.")
+
+        for store in StoreLocation.objects.filter(is_active=True).order_by('name'):
+            if DailyCashSummary.objects.filter(store=store, date=day, cash_counted=True).exists():
+                self.stdout.write(f"{store} {day}: already closed with a cash count, skipped")
+                continue
+            summary, figures = close_day(store, day, note='Automatic summary (cash not counted)')
             self.stdout.write(self.style.SUCCESS(
-                f"Daily summary for {store} on {today}: Opening {opening_balance}, Total Flow {total_flow}, Closing {closing_balance}"
+                f"{store} {day}: opening {int(figures.opening):,}, in {int(figures.cash_in):,}, "
+                f"out {int(figures.cash_out):,}, expected {int(figures.expected):,}"
             ))

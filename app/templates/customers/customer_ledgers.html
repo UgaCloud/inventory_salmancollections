@@ -49,7 +49,7 @@
                                 <td>{{ entry.credit|floatformat:0|intcomma }}/-</td>
                                 <td>{{ entry.note }}</td>
                                 <td>
-                                    <a href="#" class="btn btn-sm btn-outline-primary">View</a>
+                                    <a href="{% url 'customer_ledger_detail' entry.pk %}" class="btn btn-sm btn-outline-primary">View</a>
                                 </td>
                             </tr>
                             {% endfor %}

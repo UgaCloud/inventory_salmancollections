@@ -14,6 +14,8 @@ from app.selectors.sales_selectors import *
 from app.models.transactions import *
 from app.models.products import *
 from app.models.customers import *
+from django.core.exceptions import ValidationError
+from app.utils.utils import convert_to_base_units
 
 @login_required
 def sales_list_view(request):
@@ -60,6 +62,12 @@ def sales_list_view(request):
 
 
 
+def sale_products():
+    """Active products for the Record Sale dropdown, with what they fit (product.fits)."""
+    from app.services.compatibility import prefetch
+    return Product.objects.filter(is_active=True).prefetch_related(prefetch()).order_by('name')
+
+
 @login_required
 def record_sales_view(request):
     if request.method == 'POST':
@@ -71,40 +79,22 @@ def record_sales_view(request):
         amount_paid = int(float(request.POST.get('amount_paid', 0)))
         amount_received = int(float(request.POST.get('amount_received', 0)))
         
-        # Calculate balance (this is what triggers the status logic)
-        balance = total_amount - amount_paid
-
         if form.is_valid() and formset.is_valid():
             sale_data = form.save(commit=False)
 
-            # ---- stock validation ----
-            store = sale_data.store
-            has_stock_errors = False
+            # Money comes from the lines, not the browser's total_amount
+            total_amount = formset_lines_total(formset)
+            amount_paid = min(max(amount_paid, 0), total_amount)
+            balance = total_amount - amount_paid
 
-            for item_form in formset:
-                if item_form.is_valid():
-                    product = item_form.cleaned_data.get('product')
-                    quantity = item_form.cleaned_data.get('quantity')
-                    unit = item_form.cleaned_data.get('unit')
-
-                    if product and quantity and unit:
-                        available_stock = get_available_stock_for_product(
-                            product.id,
-                            store.id
-                        )
-                        if quantity > available_stock:
-                            messages.error(
-                                request,
-                                f"Insufficient stock for {product.name}. "
-                                f"Available: {available_stock}, Requested: {quantity}"
-                            )
-                            has_stock_errors = True
+            # ---- stock validation (base units) ----
+            has_stock_errors = not validate_sale_lines_stock(request, formset, sale_data.store)
 
             if has_stock_errors:
                 return render(request, 'sales/record_sales.html', {
                     'form': form,
                     'formset': formset,
-                    'products': Product.objects.filter(is_active=True).order_by('name'),
+                    'products': sale_products(),
                     'units': UnitOfMeasure.objects.all().order_by('name'),
                 })
 
@@ -131,6 +121,10 @@ def record_sales_view(request):
                     for item in sale_items:
                         item.order = sale
                         item.save()
+
+                    # Recompute from the saved lines (caps overpayment as change)
+                    sale.apply_payment(amount_paid, amount_received)
+                    amount_paid = sale.amount_paid
                     
                     # ---- CRITICAL FIX: Create Payment record if amount_paid > 0 ----
                     if amount_paid > 0 and sale.payment_method and sale.customer:
@@ -149,7 +143,7 @@ def record_sales_view(request):
                 return render(request, 'sales/record_sales.html', {
                     'form': form,
                     'formset': formset,
-                    'products': Product.objects.filter(is_active=True).order_by('name'),
+                    'products': sale_products(),
                     'units': UnitOfMeasure.objects.all().order_by('name'),
                 })
 
@@ -180,7 +174,7 @@ def record_sales_view(request):
     return render(request, 'sales/record_sales.html', {
         'form': form,
         'formset': formset,
-        'products': Product.objects.filter(is_active=True).order_by('name'),
+        'products': sale_products(),
         'units': UnitOfMeasure.objects.all().order_by('name'),
     })
 
@@ -286,42 +280,28 @@ def sales_update_view(request, pk):
     
     if request.method == 'POST':
         form = SalesForm(request.POST, instance=sale)
-        formset = SalesItemFormSet(request.POST, queryset=get_sales_items_for_sale(sale))
+        formset = SalesItemFormSet(request.POST, instance=sale, queryset=get_sales_items_for_sale(sale))
         
-        total_amount = int(float(request.POST.get('total_amount', 0)))
-        amount_paid = int(float(request.POST.get('amount_paid', 0)))
-        balance = total_amount - amount_paid
+        amount_paid = int(float(request.POST.get('amount_paid', 0) or 0))
+        amount_received = request.POST.get('amount_received')
+        amount_received = int(float(amount_received)) if amount_received not in (None, '') else None
+        old_customer_id = sale.customer_id
+        old_receipt_no = sale.receipt_no
         
         if form.is_valid() and formset.is_valid():
             sale = form.save(commit=False)
-            
-            # Validate stock availability for updates
-            store = sale.store
-            has_stock_errors = False
-            
-            for formset_form in formset:
-                if formset_form.is_valid() and not formset_form.cleaned_data.get('DELETE', False):
-                    product = formset_form.cleaned_data.get('product')
-                    quantity = formset_form.cleaned_data.get('quantity')
-                    unit = formset_form.cleaned_data.get('unit')
-                    
-                    if product and quantity and unit:
-                        # Get available stock plus what's already in this sale
-                        available_stock = get_available_stock_for_product(product.id, store.id)
-                        
-                        # If editing, add back the existing quantity from this sale
-                        existing_item = formset_form.instance
-                        if existing_item and existing_item.id:
-                            existing_quantity = existing_item.quantity
-                            available_stock += existing_quantity
-                        
-                        if quantity > available_stock:
-                            messages.error(request, f"Insufficient stock for {product.name}. Available: {available_stock}, Requested: {quantity}")
-                            has_stock_errors = True
-            
+            # A blank receipt_no would make save() generate a new number and
+            # orphan the sale's Payment/ledger/cash-flow rows
+            if not sale.receipt_no:
+                sale.receipt_no = old_receipt_no
+
+            # Validate stock availability for updates (base units, adding back
+            # what this sale already holds)
+            has_stock_errors = not validate_sale_lines_stock(request, formset, sale.store, sale_pk=sale.pk)
+
             if has_stock_errors:
                 # Re-render form with stock errors
-                products = Product.objects.filter(is_active=True).order_by('name')
+                products = sale_products()
                 units = UnitOfMeasure.objects.all().order_by('name')
                 context = {
                     'form': form,
@@ -334,13 +314,20 @@ def sales_update_view(request, pk):
             
             try:
                 with transaction.atomic():
-                    # Update sale amounts - the status will be auto-calculated on save
-                    sale.total_amount = total_amount
-                    sale.amount_paid = amount_paid
-                    sale.balance = balance  # This triggers the status logic
-                    
+                    # Money fields are recomputed from the lines after they
+                    # are saved (apply_payment below)
                     # Set recorded_by to current user (or keep original if not changing)
                     sale.recorded_by = request.user
+
+                    # Store changed: move what every existing line holds from
+                    # the old store to the new one BEFORE saving lines. The
+                    # formset only re-saves edited lines, so unchanged lines
+                    # would otherwise stay deducted from the old store. Edits
+                    # and deletes below then adjust against the new store.
+                    old_store_id = Sales.objects.filter(pk=sale.pk).values_list('store_id', flat=True).first()
+                    if old_store_id and old_store_id != sale.store_id:
+                        move_sale_stock_to_store(sale, old_store_id, sale.store)
+
                     sale.save()  # Status will be updated here
                     
                     # Save sale items
@@ -352,6 +339,11 @@ def sales_update_view(request, pk):
                     # Delete removed items
                     for obj in formset.deleted_objects:
                         obj.delete()
+
+                    # Totals from the saved lines; then bring Payment, ledger
+                    # and cash flow in line with the edited sale
+                    sale.apply_payment(amount_paid, amount_received)
+                    sync_sale_finance(sale, old_customer_id=old_customer_id)
                     
                     # NOTE: Inventory updates are now handled by signals
                     # When SalesItems are saved/deleted, signals will automatically
@@ -363,7 +355,7 @@ def sales_update_view(request, pk):
                     'form': form,
                     'formset': formset,
                     'sale': sale,
-                    'products': Product.objects.filter(is_active=True).order_by('name'),
+                    'products': sale_products(),
                     'units': UnitOfMeasure.objects.all().order_by('name'),
                 })
             
@@ -384,10 +376,10 @@ def sales_update_view(request, pk):
                         )
     else:
         form = SalesForm(instance=sale)
-        formset = SalesItemFormSet(queryset=get_sales_items_for_sale(sale))
+        formset = SalesItemFormSet(instance=sale, queryset=get_sales_items_for_sale(sale))
     
     # Get products and units for the template
-    products = Product.objects.filter(is_active=True).order_by('name')
+    products = sale_products()
     units = UnitOfMeasure.objects.all().order_by('name')
     
     context = {
@@ -405,11 +397,21 @@ def sales_update_view(request, pk):
 @login_required
 def sales_delete_view(request, pk):
     sale = get_object_or_404(Sales, pk=pk)
-   
+
+    # Only allow deletion via POST so links/prefetches can't delete sales.
+    if request.method != 'POST':
+        return redirect('sales_detail', pk=pk)
+
+    # Cancelled sales are kept for audit; their stock was already returned.
+    if sale.is_cancelled:
+        messages.error(request, f"Sale #{sale.receipt_no} is cancelled and cannot be deleted.")
+        return redirect('sales_detail', pk=pk)
+
     receipt_no = sale.receipt_no
-    sale.delete()
+    with transaction.atomic():
+        sale.delete()  # SalesItem post_delete signal returns stock (base units)
     messages.success(request, f'Sale #{receipt_no} deleted successfully.')
-        
+
     return redirect('sales_list')
 
 @login_required
@@ -450,6 +452,66 @@ def cancel_sale_view(request, pk):
     return redirect('sales_detail', pk=pk)
 
 
+def validate_sale_lines_stock(request, formset, store, sale_pk=None):
+    """
+    Check every sale line against available stock, comparing in BASE UNITS
+    (e.g. 2 Cartons x CF 10 = 20 Pieces), never the raw UI quantity.
+
+    - Lines for the same product are summed before checking.
+    - When editing (sale_pk given), stock already held by the sale's saved
+      lines is added back, but only if the sale stays in the same store.
+
+    Adds an error message for each problem and returns True if all lines fit.
+    """
+    requested = {}   # product_id -> requested base units
+    products = {}
+    ok = True
+
+    for item_form in formset:
+        if not item_form.is_valid() or not item_form.cleaned_data:
+            continue
+        if item_form.cleaned_data.get('DELETE', False):
+            continue
+        product = item_form.cleaned_data.get('product')
+        quantity = item_form.cleaned_data.get('quantity')
+        unit = item_form.cleaned_data.get('unit')
+        if not (product and quantity and unit):
+            continue
+        try:
+            base_qty = convert_to_base_units(product, unit, quantity)
+        except ValidationError as e:
+            messages.error(request, f"{product.name}: {' '.join(e.messages)}")
+            ok = False
+            continue
+        requested[product.id] = requested.get(product.id, 0) + base_qty
+        products[product.id] = product
+
+    held = {}
+    if sale_pk:
+        original_store_id = Sales.objects.filter(pk=sale_pk).values_list('store_id', flat=True).first()
+        if original_store_id == store.id:
+            for row in (SalesItem.objects
+                        .filter(order_id=sale_pk, is_cancelled=False)
+                        .values('product_id')
+                        .annotate(total=Sum('base_quantity'))):
+                held[row['product_id']] = row['total'] or 0
+
+    for product_id, base_qty in requested.items():
+        available = get_available_stock_for_product(product_id, store.id) + held.get(product_id, 0)
+        if base_qty > available:
+            product = products[product_id]
+            base_unit = product.get_base_unit()
+            unit_name = base_unit.name if base_unit else 'base units'
+            messages.error(
+                request,
+                f"Insufficient stock for {product.name}. "
+                f"Available: {available} {unit_name}, Requested: {base_qty} {unit_name}."
+            )
+            ok = False
+
+    return ok
+
+
 # Helper function to get available stock
 def get_available_stock_for_product(product_id, store_id):
     """
@@ -469,7 +531,7 @@ def get_available_stock_for_product(product_id, store_id):
             product_id=product_id,
             stock_transfer__from_store_id=store_id,
             stock_transfer__status__in=['pending', 'in_transit']
-        ).aggregate(committed=Sum('quantity'))['committed'] or 0
+        ).aggregate(committed=Sum('base_quantity'))['committed'] or 0
         
         # Calculate committed stock from pending sales (excluding current sale)
         # pending_sales_stock = SalesItem.objects.filter(
@@ -522,7 +584,7 @@ def get_product_stock_info(request, product_id):
             product=product,
             stock_transfer__from_store_id=store_id,
             stock_transfer__status__in=['in_transit']
-        ).aggregate(committed=Sum('quantity'))['committed'] or 0
+        ).aggregate(committed=Sum('base_quantity'))['committed'] or 0
         
         committed_stock = committed_transfer_stock
 
@@ -530,10 +592,16 @@ def get_product_stock_info(request, product_id):
         
         # Get unit prices with conversion factors
         unit_prices = []
-        for up in product.unit_prices.all().order_by('conversion_factor'):
+        rows = list(product.unit_prices.select_related('unit'))  # by CF, Retail before Wholesale
+        two_levels = {r.unit_id for r in rows if r.price_level != 'RETAIL'} & {r.unit_id for r in rows if r.price_level == 'RETAIL'}
+        for up in rows:
             unit_prices.append({
                 'unit_id': up.unit.id,
                 'unit_name': up.unit.name,
+                # "Carton" when it has one price; "Carton - Retail" / "Carton - Wholesale" when it has both
+                'label': (f"{up.unit.name} - {up.get_price_level_display()}"
+                          if up.unit_id in two_levels or up.price_level != 'RETAIL' else up.unit.name),
+                'price_level': up.price_level,
                 'abbreviation': up.unit.abbreviation,
                 'price': str(up.price),
                 'conversion_factor': up.conversion_factor
@@ -732,19 +800,30 @@ def validate_sale_stock(request):
         for item in items:
             product_id = item.get('product_id')
             quantity = item.get('quantity', 0)
-            
+            unit_id = item.get('unit_id')
+
             if product_id and quantity > 0:
                 available_stock = get_available_stock_for_product(product_id, store_id)
-                
-                is_valid = quantity <= available_stock
+
+                # Compare in BASE UNITS: convert when the unit is known
+                base_quantity = quantity
+                if unit_id:
+                    unit_price = ProductUnitPrice.objects.filter(
+                        product_id=product_id, unit_id=unit_id
+                    ).first()
+                    if unit_price:
+                        base_quantity = int(quantity * unit_price.conversion_factor)
+
+                is_valid = base_quantity <= available_stock
                 all_valid = all_valid and is_valid
-                
+
                 validation_results.append({
                     'product_id': product_id,
                     'quantity': quantity,
+                    'base_quantity': base_quantity,
                     'available_stock': available_stock,
                     'is_valid': is_valid,
-                    'message': f"Available: {available_stock}, Requested: {quantity}"
+                    'message': f"Available: {available_stock}, Requested: {base_quantity} (base units)"
                 })
         
         return JsonResponse({
@@ -771,10 +850,16 @@ def get_product_details(request, product_id):
         
         # Get all unit prices
         unit_prices = []
-        for up in product.unit_prices.all().order_by('conversion_factor'):
+        rows = list(product.unit_prices.select_related('unit'))  # by CF, Retail before Wholesale
+        two_levels = {r.unit_id for r in rows if r.price_level != 'RETAIL'} & {r.unit_id for r in rows if r.price_level == 'RETAIL'}
+        for up in rows:
             unit_prices.append({
                 'unit_id': up.unit.id,
                 'unit_name': up.unit.name,
+                # "Carton" when it has one price; "Carton - Retail" / "Carton - Wholesale" when it has both
+                'label': (f"{up.unit.name} - {up.get_price_level_display()}"
+                          if up.unit_id in two_levels or up.price_level != 'RETAIL' else up.unit.name),
+                'price_level': up.price_level,
                 'abbreviation': up.unit.abbreviation,
                 'price': str(up.price),
                 'conversion_factor': up.conversion_factor

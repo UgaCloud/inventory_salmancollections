@@ -156,20 +156,9 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
-    // client validation: ensure decrease <= current
-    const form = document.getElementById('storeStockAdjustForm');
-    if (form) {
-        form.addEventListener('submit', function(ev) {
-            const type = document.getElementById('adjustment-type').value;
-            const qty = parseInt(document.getElementById('adjust-quantity').value || '0', 10);
-            const current = parseInt(document.getElementById('adjust-current-qty').value || '0', 10);
-            if (type === 'decrease' && qty > current) {
-                ev.preventDefault();
-                alert('Decrease quantity cannot exceed current stock for the selected store.');
-                return false;
-            }
-        });
-    }
+    // A decrease larger than the store's stock is refused by the server
+    // (StockAdjustment.apply_to_inventory); the old client check read fields
+    // that no longer exist and only threw errors.
 });
 </script>
 

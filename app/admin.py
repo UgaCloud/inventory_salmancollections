@@ -31,6 +31,8 @@ class EmployeeAdmin(admin.ModelAdmin):
 # Register all models with a custom admin except Employee
 admin.site.register(Product, get_admin_for_model(Product))
 admin.site.register(Category, get_admin_for_model(Category))
+admin.site.register(CompatibilityType, get_admin_for_model(CompatibilityType))
+admin.site.register(CompatibilityValue, get_admin_for_model(CompatibilityValue))
 admin.site.register(UnitOfMeasure, get_admin_for_model(UnitOfMeasure))
 admin.site.register(ProductUnitPrice, get_admin_for_model(ProductUnitPrice))
 admin.site.register(PurchaseOrder, get_admin_for_model(PurchaseOrder))

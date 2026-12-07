@@ -1,83 +1,105 @@
-{% load crispy_forms_tags %}
-{% load static %}
-{% block content %}
-
-    <!-- /add -->
-    <div class="row">
-        <div class="col-lg-8 col-sm-12">
-            <div class="card">
-                <div class="card-body">
-                    <div class="bar-code-view">
-                        <img src="{% static 'assets/img/barcode/barcode1.png' %}" alt="barcode">
-                        <a class="printimg">
-                            <img src="{% static 'assets/img/icons/printer.svg' %}" alt="print">
-                        </a>
-                    </div>
-                    <div class="productdetails">
-                        <ul class="product-bar">
-                            <li>
-                                <h4>Product</h4>
-                                <h6>{{product.name}}	</h6>
-                            </li>
-                            <li>
-                                <h4>Category</h4>
-                                <h6>{{product.category}}</h6>
-                            </li>
-                            <li>
-                                <h4>Brand</h4>
-                                <h6>{{product.brand}}</h6>
-                            </li>
-                            <li>
-                                <h4>Unit</h4>
-                                <h6>{{product.default_unit}}</h6>
-                            </li>
-                            <li>
-                                <h4>SKU</h4>
-                                <h6>{{product.sku}}</h6>
-                            </li>
-                            <li>
-                                <h4>Quantity</h4>
-                                <h6>{{product.total_stock}}</h6>
-                            </li>
-                            <li>
-                                <h4>Price</h4>
-                                <h6>{{product.default_price}}</h6>
-                            </li>
-                            <li>
-                                <h4>Status</h4>
-                                <h6>{{product.is_active}}</h6>
-                            </li>
-                            <li>
-                                <h4>Description</h4>
-                                <h6>{{product.description}}</h6>
-                            </li>
-                        </ul>
-                    </div>
-                </div>
-            </div>
-        </div>
-        <div class="col-lg-4 col-sm-12">
-            <div class="card">
-                <div class="card-body">
-                    <div class="slider-product-details">
-                        <div class="owl-carousel owl-theme product-slide">
-                            <div class="slider-product">
-                                <img src="assets/img/products/product69.jpg" alt="img">
-                                <h4>macbookpro.jpg</h4>
-                                <h6>581kb</h6>
-                            </div>
-                            <div class="slider-product">
-                                <img src="assets/img/products/product69.jpg" alt="img">
-                                <h4>macbookpro.jpg</h4>
-                                <h6>581kb</h6>
-                            </div>
-                        </div>
-                    </div>
-                </div>
+{% load humanize %}
+<div class="row">
+    <div class="col-lg-7 col-sm-12 d-flex">
+        <div class="card flex-fill mb-lg-0">
+            <div class="card-header"><h5 class="card-title mb-0">Product information</h5></div>
+            <div class="card-body p-0">
+                <table class="table mb-0 product-facts">
+                    <tbody>
+                        <tr><th>Name</th><td>{{ product.name }}</td></tr>
+                        <tr><th>Category</th><td>{{ product.category|default:"—" }}</td></tr>
+                        <tr><th>Brand</th><td>{{ product.brand|default:"—" }}</td></tr>
+                        <tr><th>SKU</th><td>{{ product.sku|default:"—" }}</td></tr>
+                        <tr><th>Barcode</th><td>{{ product.barcode|default:"—" }}</td></tr>
+                        <tr>
+                            <th>Base unit</th>
+                            <td>
+                                {% if base_unit %}{{ base_unit.name }}
+                                {% else %}<span class="text-danger">None set</span>
+                                    <span class="text-muted fs-12">(add a unit with conversion factor 1 on the Unit Prices tab)</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        <tr>
+                            <th>Status</th>
+                            <td>
+                                {% if product.is_active %}<span class="badge bg-success">Active</span>
+                                {% else %}<span class="badge bg-secondary">Inactive</span>{% endif %}
+                            </td>
+                        </tr>
+                        {% if compatibility_enabled %}
+                        <tr>
+                            <th>Fits</th>
+                            <td>
+                                {% for type_name, values in fits_groups %}
+                                <div class="mb-1"><span class="text-muted fs-12">{{ type_name }}:</span>
+                                    {% for v in values %}<span class="badge bg-light text-dark border me-1">{{ v.name }}</span>{% endfor %}
+                                </div>
+                                {% empty %}
+                                <span class="text-muted">Not set</span>
+                                <span class="text-muted fs-12">(Edit the product to add what it fits)</span>
+                                {% endfor %}
+                            </td>
+                        </tr>
+                        {% endif %}
+                        <tr><th>Added</th><td>{{ product.created_at|date:"d M Y" }}</td></tr>
+                        <tr><th>Description</th><td class="text-wrap">{{ product.description|default:"—"|linebreaksbr }}</td></tr>
+                    </tbody>
+                </table>
             </div>
         </div>
     </div>
-        
-    <!-- /add -->
-                        
-{% endblock content %}
+    <div class="col-lg-5 col-sm-12">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h5 class="card-title mb-0">Prices</h5>
+                <a href="#prices" class="fs-13">Manage</a>
+            </div>
+            <div class="card-body p-0">
+                <table class="table mb-0">
+                    <tbody>
+                        {% for up in unit_prices %}
+                        <tr>
+                            <td>
+                                {{ up.unit.name }}
+                                {% if up.price_level == 'WHOLESALE' %}<span class="badge bg-info ms-1">Wholesale</span>{% endif %}
+                                {% if not up.is_base %}<div class="fs-12 text-muted">= {{ up.conversion_factor|floatformat:"-2" }} {{ base_unit.name|default:"base units" }}</div>{% endif %}
+                            </td>
+                            <td class="text-end">UGX {{ up.price|floatformat:0|intcomma }}</td>
+                        </tr>
+                        {% empty %}
+                        <tr><td class="text-muted text-center">No prices yet.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        <div class="card mb-0">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h5 class="card-title mb-0">Stock by store</h5>
+                <a href="#inventory" class="fs-13">Details</a>
+            </div>
+            <div class="card-body p-0">
+                <table class="table mb-0">
+                    <tbody>
+                        {% for data in inventories %}
+                        <tr>
+                            <td>{{ data.inventory.store.name }}</td>
+                            <td class="text-end">
+                                {{ data.inventory.quantity_in_stock|intcomma }} {{ base_unit.name }}
+                                {% if data.status == 'out_of_stock' %}<span class="badge bg-danger ms-1">Out</span>
+                                {% elif data.status == 'low_stock' %}<span class="badge bg-warning ms-1">Low</span>{% endif %}
+                            </td>
+                        </tr>
+                        {% empty %}
+                        <tr><td class="text-muted text-center">Not stocked in any store yet.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+<style>
+    .product-facts th { width: 35%; font-weight: 500; color: var(--bs-secondary-color, #6c757d); background: transparent !important; }
+</style>

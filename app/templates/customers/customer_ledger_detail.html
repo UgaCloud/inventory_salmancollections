@@ -1,0 +1,84 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">Ledger Entry</h4>
+            <h6>{{ customer.name }} &middot; {{ ledger_entry.get_transaction_type_display }} on {{ ledger_entry.date|date:'Y-m-d' }}</h6>
+        </div>
+    </div>
+    <div class="page-btn">
+        <a href="{% url 'customer_ledger_list' %}" class="btn btn-secondary me-2">
+            <i class="ti ti-arrow-left me-1"></i>All Ledger Entries
+        </a>
+        <a href="{% url 'customer_detail' customer.pk %}" class="btn btn-primary">
+            <i class="ti ti-user me-1"></i>Customer
+        </a>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-header"><strong>Entry</strong></div>
+            <div class="card-body">
+                <p><strong>Customer:</strong> <a href="{% url 'customer_detail' customer.pk %}">{{ customer.name }}</a></p>
+                <p><strong>Date:</strong> {{ ledger_entry.date|date:'Y-m-d H:i' }}</p>
+                <p><strong>Type:</strong> {{ ledger_entry.get_transaction_type_display }}</p>
+                <p><strong>Description:</strong> {{ ledger_entry.description|default:'-' }}</p>
+                <p><strong>Debit:</strong> {{ ledger_entry.debit|floatformat:0|intcomma }}/-</p>
+                <p><strong>Credit:</strong> {{ ledger_entry.credit|floatformat:0|intcomma }}/-</p>
+                <p><strong>Note:</strong> {{ ledger_entry.note|default:'-' }}</p>
+                <hr>
+                <p class="mb-1"><strong>Customer balance after this entry:</strong> {{ balance_after|floatformat:0|intcomma }}/-</p>
+                <p class="mb-0"><strong>Current balance:</strong> {{ customer.balance|floatformat:0|intcomma }}/-</p>
+                <small class="text-muted">A negative balance is credit the customer has with you.</small>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-6">
+        {% if sale %}
+        <div class="card">
+            <div class="card-header"><strong>Sale</strong></div>
+            <div class="card-body">
+                <p><strong>Receipt:</strong> <a href="{% url 'sales_detail' sale.pk %}">#{{ sale.receipt_no }}</a>
+                    {% if sale.is_cancelled %}<span class="badge bg-danger ms-1">Cancelled</span>{% endif %}</p>
+                <p><strong>Date:</strong> {{ sale.sale_date|date:'Y-m-d' }}</p>
+                <p><strong>Total:</strong> {{ sale.total_amount|floatformat:0|intcomma }}/-</p>
+                <p><strong>Paid:</strong> {{ sale.amount_paid|floatformat:0|intcomma }}/-</p>
+                <p class="mb-0"><strong>Balance:</strong> {{ sale.balance|floatformat:0|intcomma }}/-</p>
+            </div>
+        </div>
+        {% endif %}
+
+        {% if payment %}
+        <div class="card">
+            <div class="card-header"><strong>Payment</strong></div>
+            <div class="card-body">
+                <p><strong>Date:</strong> {{ payment.payment_date|date:'Y-m-d H:i' }}</p>
+                <p><strong>Amount:</strong> {{ payment.amount|floatformat:0|intcomma }}/-</p>
+                <p><strong>Method:</strong> {{ payment.payment_method }}</p>
+                <p><strong>Reference:</strong> {{ payment.reference|default:'-' }}</p>
+                {% if allocations %}
+                <p class="mb-1"><strong>Allocated to:</strong></p>
+                <ul class="mb-0 ps-3">
+                    {% for alloc in allocations %}
+                    <li><a href="{% url 'sales_detail' alloc.sale.pk %}">#{{ alloc.sale.receipt_no }}</a> &mdash; {{ alloc.amount|floatformat:0|intcomma }}/-</li>
+                    {% endfor %}
+                </ul>
+                {% endif %}
+            </div>
+        </div>
+        {% endif %}
+
+        {% if not sale and not payment %}
+        <div class="card">
+            <div class="card-body text-muted">No related sale or payment found for this entry.</div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

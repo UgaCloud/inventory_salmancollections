@@ -46,7 +46,7 @@ def get_total_items_sold(user=None):
     qs = SalesItem.objects.all()
     if user:
         qs = qs.filter(order__recorded_by=user)
-    return qs.aggregate(total=Sum("quantity"))["total"] or 0
+    return qs.aggregate(total=Sum("base_quantity"))["total"] or 0
 
 
 def get_sales_in_date_range(start_date, end_date, user=None):
@@ -71,6 +71,6 @@ def get_top_selling_products(limit=10, user=None):
 
     return (
         qs.values("product__id", "product__name")
-        .annotate(total_sold=Sum("quantity"))
+        .annotate(total_sold=Sum("base_quantity"))
         .order_by("-total_sold")[:limit]
     )

@@ -1,5 +1,5 @@
 from django.db import models
-from django.db import transaction
+from django.db import transaction, IntegrityError
 from datetime import date, timedelta
 import re
 from django.db.models import F, Sum
@@ -22,9 +22,55 @@ class PurchaseOrder(models.Model):
     recorded_by = models.CharField(max_length=50)
     note = models.TextField(blank=True, null=True)  
     total_cost = models.DecimalField(max_digits=16, decimal_places=2, default=0)  
+    # What was paid to the supplier for this order, and how (cash flow
+    # records only what was paid; see app/services/cash_flows.py)
+    amount_paid = models.DecimalField(max_digits=16, decimal_places=2, default=0)
+    payment_method = models.ForeignKey("app.PaymentMethod", on_delete=models.SET_NULL, null=True, blank=True,
+                                       related_name='purchase_orders')
+    # True while this order's lines are in inventory. Set when the order is
+    # marked RECEIVED, cleared when it goes back to PENDING (item 13).
+    stock_received = models.BooleanField(default=False, editable=False)
 
     def __str__(self):
         return f"PO-{self.id} ({self.supplier.name})"
+
+    def consumed_lines(self):
+        """Lines whose received stock has partly been sold/moved already."""
+        consumed = []
+        for item in self.items.all():
+            left = item.inventorybatch_set.aggregate(n=models.Sum('remaining_quantity'))['n'] or 0
+            if left < (item.base_quantity or 0):
+                consumed.append(item)
+        return consumed
+
+    def apply_stock_status(self):
+        """
+        Bring inventory in line with the status: RECEIVED -> this order's
+        stock is in inventory (added once); PENDING -> it is not. Raises
+        ValidationError if un-receiving stock that has already been used.
+        """
+        from django.core.exceptions import ValidationError
+        from app.signals.stock_signals import (add_purchased_stock, remove_purchased_stock,
+                                               purchase_line_base_quantity)
+
+        want = self.status == 'RECEIVED'
+        if want == self.stock_received:
+            return
+        if want:
+            for item in self.items.select_related('product', 'unit'):
+                add_purchased_stock(item, purchase_line_base_quantity(item), 'Purchase Order received')
+        else:
+            used = self.consumed_lines()
+            if used:
+                raise ValidationError(
+                    "Can't move this order back to Pending: stock from "
+                    + ", ".join(item.product.name for item in used)
+                    + " has already been sold or transferred.")
+            for item in self.items.select_related('product', 'unit'):
+                remove_purchased_stock(item.pk, item.product, self, purchase_line_base_quantity(item),
+                                       'Purchase Order set back to Pending')
+        self.stock_received = want
+        self.save(update_fields=['stock_received'])
     
     @property
     def total_items(self):
@@ -33,7 +79,7 @@ class PurchaseOrder(models.Model):
 
     def update_total_cost(self):
         """Calculate total cost using BASE UNITS"""
-        self.total_cost = sum(item.base_quantity * item.unit_cost for item in self.items.all())  # FIXED: base_quantity
+        self.total_cost = sum(item.cost for item in self.items.all())
         self.save(update_fields=["total_cost"])
 
 
@@ -69,10 +115,24 @@ class PurchaseOrderItem(models.Model):
         
         super().save(*args, **kwargs)
     
+    # unit_cost is the price of ONE of the units chosen on the line (e.g. per
+    # Carton), exactly as typed on the purchase order form.
+    @property
+    def conversion_factor(self):
+        """Base units in one of this line's units (Carton = 10 -> 10)."""
+        from app.models.products import ProductUnitPrice
+        upp = ProductUnitPrice.objects.filter(product=self.product, unit=self.unit).only('conversion_factor').first()
+        return Decimal(str(upp.conversion_factor)) if upp and upp.conversion_factor else Decimal('1')
+
+    @property
+    def base_unit_cost(self):
+        """Cost of one BASE unit, used for InventoryBatch valuation."""
+        return (Decimal(self.unit_cost) / self.conversion_factor).quantize(Decimal('0.01'))
+
     @property
     def cost(self):
-        """Cost calculation using BASE UNITS"""
-        return self.base_quantity * self.unit_cost  # FIXED: base_quantity
+        """Line total: quantity in the chosen unit x cost per chosen unit."""
+        return self.quantity * self.unit_cost
 
     def __str__(self):
         return f"POI-{self.id}: {self.product.name} x {self.base_quantity} base units ({self.quantity} {self.unit})"
@@ -82,7 +142,7 @@ class InventoryBatch(models.Model):
     product = models.ForeignKey("app.Product", on_delete=models.CASCADE, related_name="batches")
     store = models.ForeignKey("app.StoreLocation", on_delete=models.CASCADE)
     quantity = models.PositiveIntegerField()  # TOTAL quantity in BASE UNITS
-    unit_cost = models.DecimalField(max_digits=10, decimal_places=0)
+    unit_cost = models.DecimalField(max_digits=12, decimal_places=2)  # per BASE unit
     received_date = models.DateTimeField(auto_now_add=True)
     expiry_date = models.DateField(null=True, blank=True)
     remaining_quantity = models.PositiveIntegerField()  # Remaining in BASE UNITS
@@ -117,8 +177,9 @@ class InventoryBatch(models.Model):
 
     @property
     def total_inventory_value(self):
+        """Value of all remaining batches in this batch's store."""
         return (
-            InventoryBatch.objects.filter(store=self)
+            InventoryBatch.objects.filter(store=self.store)
             .annotate(value=F('remaining_quantity') * F('unit_cost'))
             .aggregate(total=Sum('value'))['total']
             or 0
@@ -170,36 +231,55 @@ class Sales(models.Model):
             return 'PARTIALLY_PAID'
         return 'PENDING'
 
+    def _next_receipt_no(self):
+        """Next free number for this store prefix and year, e.g. ALP2026-0007."""
+        current_year = date.today().year
+
+        if hasattr(self.store, 'code') and self.store.code:
+            store_prefix = self.store.code[:3].upper()
+        else:
+            store_prefix = self.store.name[:3].upper() if self.store.name else 'STR'
+
+        prefix = f"{store_prefix}{current_year}"
+
+        existing_receipts = Sales.objects.filter(
+            receipt_no__startswith=prefix
+        ).values_list('receipt_no', flat=True)
+
+        max_num = 0
+        for receipt in existing_receipts:
+            match = re.match(rf"{prefix}[-]?(\d+)", receipt)
+            if match:
+                num = int(match.group(1))
+                if num > max_num:
+                    max_num = num
+
+        return f"{prefix}-{max_num + 1:04d}"
+
+    RECEIPT_NO_ATTEMPTS = 5
+
     def save(self, *args, **kwargs):
-        # Auto-generate receipt number if not provided
-        if not self.receipt_no:
-            current_year = date.today().year
-
-            if hasattr(self.store, 'code') and self.store.code:
-                store_prefix = self.store.code[:3].upper()
-            else:
-                store_prefix = self.store.name[:3].upper() if self.store.name else 'STR'
-
-            prefix = f"{store_prefix}{current_year}"
-
-            existing_receipts = Sales.objects.filter(
-                receipt_no__startswith=prefix
-            ).values_list('receipt_no', flat=True)
-
-            max_num = 0
-            for receipt in existing_receipts:
-                match = re.match(rf"{prefix}[-]?(\d+)", receipt)
-                if match:
-                    num = int(match.group(1))
-                    if num > max_num:
-                        max_num = num
-
-            self.receipt_no = f"{prefix}-{max_num + 1:04d}"
-
         # derive status from stored values
         self.status = self.resolve_status()
 
-        super().save(*args, **kwargs)
+        if self.receipt_no:
+            super().save(*args, **kwargs)
+            return
+
+        # Two sales saved at the same moment can compute the same "next"
+        # number; the unique constraint rejects the second. Retry with a
+        # fresh number inside a savepoint instead of failing the sale.
+        for attempt in range(self.RECEIPT_NO_ATTEMPTS):
+            self.receipt_no = self._next_receipt_no()
+            try:
+                with transaction.atomic():
+                    super().save(*args, **kwargs)
+                return
+            except IntegrityError:
+                taken = Sales.objects.filter(receipt_no=self.receipt_no).exists()
+                self.receipt_no = ''
+                if not taken or attempt == self.RECEIPT_NO_ATTEMPTS - 1:
+                    raise
 
     def __str__(self):
         return f"SO-{self.receipt_no} ({self.customer.name if self.customer else 'Walk-in'})"
@@ -210,8 +290,32 @@ class Sales(models.Model):
         return sum(item.base_quantity for item in self.items.all())  # FIXED: base_quantity
 
     def update_total_amount(self):
-        self.total_amount = sum(item.amount() for item in self.items.all())
-        self.save(update_fields=["total_amount"])
+        """Called by the SalesItem signal: keep total, balance and status in step."""
+        self.total_amount = int(sum(item.amount() for item in self.items.all()))
+        self.balance = self.total_amount - self.amount_paid
+        self.status = self.resolve_status()
+        self.save(update_fields=["total_amount", "balance", "status"])
+
+    def apply_payment(self, amount_paid, amount_received=None):
+        """
+        Set the money fields from the saved lines, never from the browser.
+
+        total_amount = sum of line amounts. amount_paid is capped at the total
+        (an overpayment is change, not a negative balance). change =
+        amount_received - amount_paid, where the cash handed over is at least
+        what was paid.
+        """
+        total = int(sum(item.amount() for item in self.items.all()))
+        requested = max(0, int(amount_paid or 0))
+        paid = min(requested, total)
+        self.total_amount = total
+        self.amount_paid = paid
+        self.balance = total - paid
+        if amount_received is not None:
+            received = max(int(amount_received or 0), requested)
+            self.amount_received = received
+            self.change = received - paid
+        self.save()
 
     @property
     def number_of_items(self):
@@ -221,7 +325,7 @@ class Sales(models.Model):
         """Cancel the sale and return stock"""
         from django.db import transaction
         from django.utils import timezone
-        from app.views.salehelp import return_stock_to_inventory
+        from app.views.salehelp import return_stock_to_inventory, reverse_sale_finance
         
         if self.is_cancelled:
             return False, "Sale is already cancelled"
@@ -239,6 +343,9 @@ class Sales(models.Model):
                 
                 # Return stock to inventory (must use base_quantity in return_stock_to_inventory)
                 return_stock_to_inventory(self)
+
+                # Void the sale's ledger and cash-flow effect
+                reverse_sale_finance(self)
                 
                 return True, "Sale cancelled successfully"
                 
@@ -253,6 +360,9 @@ class SalesItem(models.Model):
     quantity = models.PositiveIntegerField()  # UI quantity
     base_quantity = models.PositiveIntegerField(default=0, editable=False)  # BASE UNITS
     sale_price = models.DecimalField(max_digits=10, decimal_places=0)
+    # Which of the unit's price levels this line was sold at
+    price_level = models.CharField(max_length=10, choices=[('RETAIL', 'Retail'), ('WHOLESALE', 'Wholesale')],
+                                   default='RETAIL')
     is_cancelled = models.BooleanField(default=False)
 
     class Meta:
@@ -560,14 +670,12 @@ class TransferRequest(models.Model):
             
             # Add items to the stock transfer
             for request_item in self.items.all():
+                # base_quantity/original_quantity are derived in save()
                 StockTransferItem.objects.create(
                     stock_transfer=stock_transfer,
                     product=request_item.product,
                     quantity=request_item.quantity,
                     units=request_item.units,
-                    transfer_request_item=request_item,
-                    base_quantity=request_item.base_quantity,
-                    original_quantity=request_item.quantity
                 )
             
             return stock_transfer    
@@ -628,7 +736,7 @@ class TransferRequestItem(models.Model):
         """Get the conversion factor for this product-unit combination"""
         try:
             from app.models.products import ProductUnitPrice
-            unit_price = ProductUnitPrice.objects.get(product=self.product, unit=self.units)
+            unit_price = ProductUnitPrice.for_unit(self.product, self.units)
             return unit_price.conversion_factor
         except ProductUnitPrice.DoesNotExist:
             # This should not happen if validation is working properly
@@ -680,6 +788,9 @@ class TransferRequestItem(models.Model):
     
     def get_available_stock(self):
         """Get available stock in the source store (in base units)"""
+        # List views may preload this for a whole page of items in one query
+        if getattr(self, '_available_stock', None) is not None:
+            return self._available_stock
         if not hasattr(self, 'transfer_request') or not self.transfer_request.from_store:
             return 0
         
@@ -1080,11 +1191,21 @@ class StockAdjustment(models.Model):
                 defaults={'quantity_in_stock': 0}
             )
 
-            inv.quantity_in_stock = inv.quantity_in_stock + int(self.quantity_change)
-            if inv.quantity_in_stock < 0:
-                # Business decision: prevent negative stock; clamp to zero
-                inv.quantity_in_stock = 0
+            change = int(self.quantity_change)
+            if inv.quantity_in_stock + change < 0:
+                # Refuse rather than clamp: clamping to 0 silently dropped
+                # part of the change while the movement logged all of it
+                from django.core.exceptions import ValidationError
+                raise ValidationError(
+                    f"Can't remove {-change} base unit(s) of {self.product.name} from {store.name}: "
+                    f"only {inv.quantity_in_stock} in stock.")
+            inv.quantity_in_stock = inv.quantity_in_stock + change
             inv.save(update_fields=['quantity_in_stock'])
+
+            from app.services.batches import add_stock_batch, draw_down_batches
+            if change < 0:
+                # Take the removed units out of the batch layer too
+                draw_down_batches(self.product, store, -change)
 
             # Record movement for audit
             StockMovement.objects.create(
@@ -1098,17 +1219,21 @@ class StockAdjustment(models.Model):
                 user=self.created_by
             )
 
-            # If positive change and unit_cost provided, create a batch for traceability
-            if self.quantity_change > 0 and self.unit_cost:
-                InventoryBatch.objects.create(
-                    product=self.product,
-                    store=store,
-                    quantity=self.quantity_change,
-                    unit_cost=self.unit_cost,
-                    remaining_quantity=self.quantity_change,
-                    expiry_date=None,
-                    purchase_order_item=None
-                )
+            # Added stock always gets a batch so batch totals match stock; it
+            # is costed from the adjustment's unit_cost when one was entered
+            if change > 0:
+                base_cost = None
+                if self.unit_cost:
+                    # unit_cost is per chosen unit; batches are costed per BASE unit
+                    from decimal import Decimal
+                    from app.models.products import ProductUnitPrice
+                    cf = 1
+                    cost_unit = self.ui_unit_id or self.unit_id
+                    if cost_unit:
+                        pu = ProductUnitPrice.objects.filter(product=self.product, unit_id=cost_unit).first()
+                        cf = pu.conversion_factor if pu and pu.conversion_factor else 1
+                    base_cost = (Decimal(self.unit_cost) / Decimal(str(cf))).quantize(Decimal('0.01'))
+                add_stock_batch(self.product, store, change, unit_cost=base_cost)
 
     def apply(self, applied_by=None):
         """
@@ -1119,18 +1244,21 @@ class StockAdjustment(models.Model):
         from django.db import transaction
         from django.utils import timezone
 
-        # Gather target rows to apply
-        if self.reference:
-            qs = StockAdjustment.objects.select_for_update().filter(
-                reference=self.reference, store=self.store, status='pending'
-            )
-        else:
-            qs = StockAdjustment.objects.select_for_update().filter(pk=self.pk, status='pending')
-
-        if not qs.exists():
-            return False
-
+        # All rows apply or none do: a row refused for insufficient stock
+        # (ValidationError) rolls back the rows applied before it.
         with transaction.atomic():
+            # select_for_update must run inside the transaction (MySQL raises
+            # TransactionManagementError otherwise)
+            if self.reference:
+                qs = StockAdjustment.objects.select_for_update().filter(
+                    reference=self.reference, store=self.store, status='pending'
+                )
+            else:
+                qs = StockAdjustment.objects.select_for_update().filter(pk=self.pk, status='pending')
+
+            if not qs.exists():
+                return False
+
             for adj in qs:
                 adj.apply_to_inventory()
                 adj.status = 'applied'

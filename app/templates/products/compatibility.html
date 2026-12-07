@@ -1,0 +1,182 @@
+{% extends 'basic/base.html' %}
+
+{% block content %}
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">Compatibility</h4>
+            <h6>What your products fit: vehicles, sizes, models...</h6>
+        </div>
+    </div>
+    <div class="page-btn">
+        <a href="#" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#type-modal" data-mode="add">
+            <i class="ti ti-circle-plus me-1"></i>Add Type
+        </a>
+    </div>
+</div>
+
+{% if not types %}
+<div class="card">
+    <div class="card-body text-center py-5">
+        <i class="ti ti-puzzle fs-48 d-block mb-2 text-muted"></i>
+        <h5>Nothing set up yet</h5>
+        <p class="text-muted mb-3" style="max-width: 560px; margin: 0 auto;">
+            Start with a <strong>type</strong>: what your customers match parts against.
+            A spares shop might add <em>Vehicle</em> (Bajaj Boxer, TVS Star...); a hardware shop
+            <em>Pipe size</em> (1/2 inch, 3/4 inch...) or <em>Tool brand</em>. Then mark each product with what it fits,
+            and find parts by it on the product list and when recording a sale.
+        </p>
+        <a href="#" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#type-modal" data-mode="add">Add the first type</a>
+    </div>
+</div>
+{% endif %}
+
+{% for ctype in types %}
+<div class="card" id="type-{{ ctype.id }}">
+    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div>
+            <h5 class="card-title mb-0">{{ ctype.name }}</h5>
+            {% if ctype.description %}<p class="fs-13 text-muted mb-0">{{ ctype.description }}</p>{% endif %}
+        </div>
+        <div class="d-flex gap-2">
+            <a href="#" class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#type-modal"
+               data-mode="edit" data-url="{% url 'compatibility_type_edit' ctype.id %}"
+               data-name="{{ ctype.name }}" data-description="{{ ctype.description }}">
+                <i class="ti ti-edit"></i> Edit
+            </a>
+            <a href="#" class="btn btn-sm btn-outline-danger" data-bs-toggle="modal" data-bs-target="#delete-modal"
+               data-url="{% url 'compatibility_type_delete' ctype.id %}"
+               data-text="Delete the type &quot;{{ ctype.name }}&quot; and its {{ ctype.values.all|length }} value{{ ctype.values.all|length|pluralize }}? Products keep everything else.">
+                <i class="ti ti-trash"></i>
+            </a>
+        </div>
+    </div>
+    <div class="card-body">
+        {% if ctype.values.all %}
+        <div class="d-flex flex-wrap gap-2 mb-3">
+            {% for value in ctype.values.all %}
+            <span class="compat-chip">
+                <a href="{% url 'products_page' %}?search={{ value.name|urlencode }}" title="Products that fit {{ value.name }}">{{ value.name }}</a>
+                <span class="text-muted fs-12">{{ value.product_count }}</span>
+                <a href="#" class="text-muted" title="Rename" data-bs-toggle="modal" data-bs-target="#value-modal"
+                   data-url="{% url 'compatibility_value_edit' value.id %}" data-name="{{ value.name }}"><i class="ti ti-pencil"></i></a>
+                <a href="#" class="text-muted" title="Delete" data-bs-toggle="modal" data-bs-target="#delete-modal"
+                   data-url="{% url 'compatibility_value_delete' value.id %}"
+                   data-text="Delete &quot;{{ value.name }}&quot;?{% if value.product_count %} {{ value.product_count }} product{{ value.product_count|pluralize }} will no longer list it.{% endif %}"><i class="ti ti-x"></i></a>
+            </span>
+            {% endfor %}
+        </div>
+        {% else %}
+        <p class="text-muted">No values yet.</p>
+        {% endif %}
+        <form method="post" action="{% url 'compatibility_values_add' ctype.id %}" class="row g-2 align-items-end">
+            {% csrf_token %}
+            <div class="col-md-8">
+                <label class="form-label fs-13 mb-1" for="names-{{ ctype.id }}">Add {{ ctype.name|lower }} values (one per line)</label>
+                <textarea name="names" id="names-{{ ctype.id }}" rows="2" class="form-control" placeholder="e.g.&#10;Bajaj Boxer 2015-2020"></textarea>
+            </div>
+            <div class="col-md-4"><button type="submit" class="btn btn-primary">Add</button></div>
+        </form>
+    </div>
+</div>
+{% endfor %}
+
+{% if types %}
+<p class="fs-12 text-muted">The number beside each value is how many products fit it; click a value to see them.
+    Products can also be marked in bulk with the <code>compatible_with</code> column of the product upload.</p>
+{% endif %}
+
+<!-- Add / edit type -->
+<div class="modal fade" id="type-modal">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <form method="post" action="{% url 'compatibility_type_add' %}" id="type-form" data-add-url="{% url 'compatibility_type_add' %}">
+                {% csrf_token %}
+                <div class="modal-header">
+                    <h4 class="modal-title" id="type-modal-title">Add Type</h4>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label" for="type-name">Name <span class="text-danger">*</span></label>
+                        <input type="text" name="name" id="type-name" class="form-control" maxlength="60" required placeholder="e.g. Vehicle, Pipe size, Phone model">
+                    </div>
+                    <div>
+                        <label class="form-label" for="type-description">Description</label>
+                        <input type="text" name="description" id="type-description" class="form-control" maxlength="255">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Save</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Rename value -->
+<div class="modal fade" id="value-modal">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <form method="post" action="" id="value-form">
+                {% csrf_token %}
+                <div class="modal-header">
+                    <h4 class="modal-title">Rename Value</h4>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <input type="text" name="name" id="value-name" class="form-control" maxlength="120" required>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Save</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Delete (type or value) -->
+<div class="modal fade" id="delete-modal">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <form method="post" action="" id="delete-form">
+                {% csrf_token %}
+                <div class="p-4 text-center">
+                    <span class="rounded-circle d-inline-flex p-2 bg-danger-transparent mb-2"><i class="ti ti-trash fs-24 text-danger"></i></span>
+                    <p class="mb-3" id="delete-text"></p>
+                    <button type="button" class="btn btn-secondary me-2" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-danger">Delete</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<style>
+    .compat-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+                   border: 1px solid var(--bs-border-color, #e6e6e6); border-radius: 999px; font-size: 13px; }
+    .compat-chip a { text-decoration: none; }
+</style>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    document.getElementById('type-modal').addEventListener('show.bs.modal', function (e) {
+        const t = e.relatedTarget, form = document.getElementById('type-form');
+        const edit = t && t.dataset.mode === 'edit';
+        form.action = edit ? t.dataset.url : form.dataset.addUrl;
+        document.getElementById('type-modal-title').textContent = edit ? 'Edit Type' : 'Add Type';
+        document.getElementById('type-name').value = edit ? t.dataset.name : '';
+        document.getElementById('type-description').value = edit ? t.dataset.description : '';
+    });
+    document.getElementById('value-modal').addEventListener('show.bs.modal', function (e) {
+        document.getElementById('value-form').action = e.relatedTarget.dataset.url;
+        document.getElementById('value-name').value = e.relatedTarget.dataset.name;
+    });
+    document.getElementById('delete-modal').addEventListener('show.bs.modal', function (e) {
+        document.getElementById('delete-form').action = e.relatedTarget.dataset.url;
+        document.getElementById('delete-text').textContent = e.relatedTarget.dataset.text;
+    });
+});
+</script>
+{% endblock %}

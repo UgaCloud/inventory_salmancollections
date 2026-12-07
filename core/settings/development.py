@@ -1,3 +1,5 @@
+import sys
+
 from .general import *
 from decouple import config
 
@@ -18,11 +20,15 @@ INTERNAL_IPS = [
     "127.0.0.1",
 ]
 
+RUNNING_TESTS = len(sys.argv) > 1 and sys.argv[1] == 'test'
+
 def show_toolbar(request):
     return False
 
 DEBUG_TOOLBAR_CONFIG = {
   "SHOW_TOOLBAR_CALLBACK" : show_toolbar,
+  # Allow `manage.py test` to run; the toolbar is disabled above during tests
+  "IS_RUNNING_TESTS": False,
 }
 
 # Database

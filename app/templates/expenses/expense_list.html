@@ -21,6 +21,55 @@
     </div>
 
     <div class="card">
+        <div class="card-body">
+            <form method="get" class="row g-2 align-items-end">
+                <div class="col-md-3">
+                    <label class="form-label">Store</label>
+                    <select name="store" class="form-select">
+                        <option value="">All stores</option>
+                        {% for store in stores %}
+                        <option value="{{ store.id }}" {% if store.id|stringformat:'s' == selected_store %}selected{% endif %}>{{ store.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label">From</label>
+                    <input type="date" name="start_date" class="form-control" value="{{ selected_start_date }}">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label">To</label>
+                    <input type="date" name="end_date" class="form-control" value="{{ selected_end_date }}">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label">Paid by</label>
+                    <select name="payment_method" class="form-select">
+                        <option value="">Any method</option>
+                        {% for m in payment_methods %}
+                        <option value="{{ m.id }}" {% if m.id|stringformat:'s' == selected_payment_method %}selected{% endif %}>{{ m.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-3 d-flex gap-2">
+                    <button type="submit" class="btn btn-primary">Filter</button>
+                    {% if filtered %}<a href="{% url 'expense_list' %}" class="btn btn-outline-secondary">Clear</a>{% endif %}
+                </div>
+            </form>
+            <div class="d-flex flex-wrap gap-4 mt-3 pt-3 border-top">
+                <div>
+                    <div class="fs-13 text-muted">Total{% if filtered %} (filtered){% endif %}</div>
+                    <div class="fs-18 fw-bold">UGX {{ total_expenses|floatformat:0|intcomma }}</div>
+                </div>
+                {% for row in expenses_by_category %}
+                <div>
+                    <div class="fs-13 text-muted">{{ row.category__name|default:"No category" }}</div>
+                    <div class="fs-16 fw-medium">{{ row.total|floatformat:0|intcomma }}</div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
         <div class="card-header d-flex align-items-center justify-content-between flex-wrap row-gap-3">
             <div class="search-set">
                 <div class="search-input">
@@ -41,9 +90,11 @@
                                 </label>
                             </th>
                             <th># </th>
-                            <th>Category</th>
-                            <th>Amount</th>
                             <th>Date</th>
+                            <th>Store</th>
+                            <th>Category</th>
+                            <th class="text-end">Amount (UGX)</th>
+                            <th>Paid by</th>
                             <th>Description</th>
                             <th>Reference</th>
                             <th>User</th>
@@ -63,11 +114,13 @@
                                     </label>
                                 </td>
                                 <td>{{ forloop.counter }}</td>
-                                <td>{{ expense.category }}</td>
-                                <td>{{ expense.amount|intcomma }}/-</td>
-                                <td>{{ expense.date }}</td>
-                                <td>{{ expense.description }}</td>
-                                <td>{{ expense.reference }}</td>
+                                <td class="text-nowrap" data-order="{{ expense.date|date:'Y-m-d' }}">{{ expense.date|date:"d M Y" }}</td>
+                                <td>{{ expense.store.name }}</td>
+                                <td>{{ expense.category|default:"—" }}</td>
+                                <td class="text-end" data-order="{{ expense.amount }}">{{ expense.amount|floatformat:0|intcomma }}</td>
+                                <td>{{ expense.payment_method.name|default:"—" }}</td>
+                                <td>{{ expense.description|default:"" }}</td>
+                                <td>{{ expense.reference|default:"—" }}</td>
                                 <td>{{ expense.user }}</td>
                                 <td>
                                     {% if expense.attachment %}
@@ -79,19 +132,16 @@
                                 
                                 <td class="action-table-data">
                                     <div class="edit-delete-action">
-                                        <a class="me-2 edit-icon  p-2" href="#"
-                                           data-bs-toggle="modal" 
-                                           data-bs-target="#add-expense"
-                                           data-edit-url="{% url 'edit_expense_page' expense.id %}"
-                                           data-expense-category="{{ expense.category }}"
-                                           data-expense-amount="{{ expense.amount }}"
-                                           data-expense-date="{{ expense.date }}"
-                                           data-expense-description="{{ expense.description }}"
-                                           data-expense-reference="{{ expense.reference }}"
-                                           data-expense-user="{{ expense.user }}">
+                                        <a class="me-2 p-2" href="{% url 'expense_detail_page' expense.id %}" title="View">
+                                            <i data-feather="eye" class="feather-eye"></i>
+                                        </a>
+                                        <a class="me-2 edit-icon p-2" href="{% url 'edit_expense_page' expense.id %}" title="Edit">
                                             <i data-feather="edit" class="feather-edit"></i>
                                         </a>
-                                        <a data-bs-toggle="modal" data-bs-target="#delete-modal" class="p-2" href="javascript:void(0);">
+                                        <a class="p-2 delete-expense" href="javascript:void(0);" title="Delete"
+                                           data-bs-toggle="modal" data-bs-target="#delete-modal"
+                                           data-delete-url="{% url 'delete_expense_page' expense.id %}"
+                                           data-expense-label="{{ expense.category|default:'expense' }} of {{ expense.amount|floatformat:0|intcomma }}/-">
                                             <i data-feather="trash-2" class="feather-trash-2"></i>
                                         </a>
                                     </div>
@@ -112,12 +162,15 @@
                 <div class="page-wrapper-new p-0">
                     <div class="content p-5 px-3 text-center">
                         <span class="rounded-circle d-inline-flex p-2 bg-danger-transparent mb-2"><i class="ti ti-trash fs-24 text-danger"></i></span>
-                        <h4 class="fs-20 text-gray-9 fw-bold mb-2 mt-1">Delete Category</h4>
-                        <p class="text-gray-6 mb-0 fs-16">Are you sure you want to delete Category?</p>
-                        <div class="modal-footer-btn mt-3 d-flex justify-content-center">
-                            <button type="button" class="btn me-2 btn-secondary fs-13 fw-medium p-2 px-3 shadow-none" data-bs-dismiss="modal">Cancel</button>
-                            <button type="submit" class="btn btn-primary fs-13 fw-medium p-2 px-3">Yes Delete</button>
-                        </div>						
+                        <h4 class="fs-20 text-gray-9 fw-bold mb-2 mt-1">Delete Expense</h4>
+                        <p class="text-gray-6 mb-0 fs-16">Are you sure you want to delete <span id="delete-expense-label">this expense</span>? Its cash flow entry is removed too.</p>
+                        <form method="post" id="delete-expense-form" action="">
+                            {% csrf_token %}
+                            <div class="modal-footer-btn mt-3 d-flex justify-content-center">
+                                <button type="button" class="btn me-2 btn-secondary fs-13 fw-medium p-2 px-3 shadow-none" data-bs-dismiss="modal">Cancel</button>
+                                <button type="submit" class="btn btn-primary fs-13 fw-medium p-2 px-3">Yes Delete</button>
+                            </div>
+                        </form>						
                     </div>
                 </div>
             </div>
@@ -157,43 +210,16 @@
 
 <script>
 document.addEventListener('DOMContentLoaded', function() {
-    const editButtons = document.querySelectorAll('.edit-icon');
-    const modal = document.getElementById('add-expense');
-    const form = modal.querySelector('form');
-    const categoryInput = form.querySelector('[name="category"]');
-    const amountInput = form.querySelector('[name="amount"]');
-    const dateInput = form.querySelector('[name="date"]');
-    const descriptionInput = form.querySelector('[name="description"]');
-    const referenceInput = form.querySelector('[name="reference"]');
-    const userInput = form.querySelector('[name="user"]');
-
-    editButtons.forEach(function(btn) {
-        btn.addEventListener('click', function(e) {
-            e.preventDefault();
-            form.action = btn.getAttribute('data-edit-url');
-            if (categoryInput) categoryInput.value = btn.getAttribute('data-expense-category');
-            if (amountInput) amountInput.value = btn.getAttribute('data-expense-amount');
-            if (dateInput) dateInput.value = btn.getAttribute('data-expense-date');
-            if (descriptionInput) descriptionInput.value = btn.getAttribute('data-expense-description');
-            if (referenceInput) referenceInput.value = btn.getAttribute('data-expense-reference');
-            if (userInput) userInput.value = btn.getAttribute('data-expense-user');
-            // Modal title and submit button
-            const modalTitle = modal.querySelector('.modal-header .page-title h4');
-            if (modalTitle) modalTitle.textContent = 'Edit Expense';
-            const submitBtn = form.querySelector('button[type="submit"]');
-            if (submitBtn) submitBtn.textContent = 'Save Changes';
+    // Point the delete confirmation at the clicked expense
+    const deleteForm = document.getElementById('delete-expense-form');
+    const deleteLabel = document.getElementById('delete-expense-label');
+    document.querySelectorAll('.delete-expense').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            deleteForm.action = btn.getAttribute('data-delete-url');
+            deleteLabel.textContent = btn.getAttribute('data-expense-label');
         });
     });
-    modal.addEventListener('hidden.bs.modal', function () {
-        form.reset();
-        form.action = '';
-        const modalTitle = modal.querySelector('.modal-header .page-title h4');
-        if (modalTitle) modalTitle.textContent = 'Add Expense';
-        const submitBtn = form.querySelector('button[type="submit"]');
-        if (submitBtn) submitBtn.textContent = 'Submit';
-    });
 });
-
 </script>
 {% endblock %}
 

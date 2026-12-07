@@ -9,7 +9,7 @@ def get_top_categories_by_sales(limit=3):
     from app.models.products import Category, Product
     return (
         Category.objects.annotate(
-            total_sales=Sum('products__salesitem__quantity')
+            total_sales=Sum('products__salesitem__base_quantity')
         )
         .order_by('-total_sales')[:limit]
     )

@@ -2,17 +2,15 @@
 
 <!-- Load JSON data for charts using json_script (these won't interfere with your existing JS) -->
 {{ order_stats_json|json_script:"order-stats-data" }}
-{{ sales_chart_data_json|json_script:"sales-chart-data" }}
-{{ revenue_chart_data_json|json_script:"revenue-chart-data" }}
+{{ top_categories_by_period_json|json_script:"top-categories-by-period" }}
+{{ calendar_counts|json_script:"calendar-counts" }}
+{{ sales_chart_data|json_script:"sales-chart-data" }}
+{{ revenue_chart_data|json_script:"revenue-chart-data" }}
 {{ top_categories_chart_json|json_script:"top-categories-chart-data" }}
-{{ customer_chart_data_json|json_script:"customer-chart-data" }}
+{{ customer_chart_data|json_script:"customer-chart-data" }}
 
 <!-- Recent sales data for dynamic rendering -->
-{{ recent_sales|json_script:"recent-sales-data" }}
-{{ low_stock_products|json_script:"low-stock-products-data" }}
-{{ top_selling_products|json_script:"top-selling-products-data" }}
 {{ top_customers|json_script:"top-customers-data" }}
-{{ recent_stock_adjustments|json_script:"recent-stock-adjustments-data" }}
 
 <div
   class="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-2"
@@ -35,42 +33,45 @@
   </div>
 </div>
 
-<!-- Close Day -->
+<!-- Close Day: count the cash in the till (cash only), admins only -->
 <div class="card">
+  <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <div>
+      <h5 class="card-title mb-0">Close the Day</h5>
+      <p class="fs-12 text-muted mb-0">Count the cash in the till; it's checked against everything recorded as paid in cash: sales, customers' payments, refunds, expenses, supplier payments and banking.</p>
+    </div>
+    <a href="{% url 'daily_cash_list' %}" class="fs-13 fw-medium text-decoration-underline">Past summaries</a>
+  </div>
   <div class="card-body">
-    <form
-      id="close-day-form"
-      class="row row-gap-2 align-items-end mb-3"
-      method="post"
-      action="{% url 'close_day' %}"
-    >
+    <form id="close-day-form" class="row row-gap-2 align-items-end mb-3" method="post" action="{% url 'close_day' %}">
       {% csrf_token %}
+      <input type="hidden" name="confirm_overwrite" value="">
       <div class="col-md-3">
         <label class="form-label">Store</label>
         <select name="store_id" class="form-select" required>
-          <option value="">Select Store</option>
-          {% for store in stores %}
+          <option value="">Select store</option>
+          {% for store in stores %}{% if store.is_active %}
           <option value="{{ store.id }}">{{ store.name }}</option>
-          {% endfor %}
+          {% endif %}{% endfor %}
         </select>
       </div>
-      <div class="col-md-3">
+      <div class="col-md-2">
         <label class="form-label">Date</label>
-        <input
-          type="date"
-          name="date"
-          class="form-control"
-          value="{{ selected_end_date}}"
-          required
-        />
+        <input type="date" name="date" class="form-control" value="{{ selected_end_date }}" max="{{ selected_end_date }}" required />
       </div>
-      <div class="col-md-3 mt-2">
-        <button class="btn btn-warning" type="submit">
-          Close Day (Generate Daily Summary)
-        </button>
+      <div class="col-md-2">
+        <label class="form-label">Cash counted (UGX)</label>
+        <input type="number" name="counted_cash" class="form-control" min="0" step="1" inputmode="numeric" required />
+      </div>
+      <div class="col-md-3">
+        <label class="form-label">Note <span class="text-muted fs-12">(optional)</span></label>
+        <input type="text" name="note" class="form-control" maxlength="500" />
+      </div>
+      <div class="col-md-2">
+        <button class="btn btn-warning w-100" type="submit">Close Day</button>
       </div>
     </form>
-    <div id="close-day-result"></div>
+    <div id="close-day-result" aria-live="polite"></div>
   </div>
 </div>
 
@@ -108,10 +109,8 @@
         <div class="ms-2">
           <p class="text-white mb-1">Total Sales</p>
           <div class="d-inline-flex align-items-center flex-wrap gap-2">
-            <h4 class="text-white">UGX {{ total_sales|intcomma }}</h4>
-            <span class="badge badge-soft-primary"
-              ><i class="ti ti-arrow-up me-1"></i>+22%</span
-            >
+            <h4 class="text-white">UGX {{ total_sales|floatformat:0|intcomma }}</h4>
+            {% include 'basic/dashboards/_trend_badge.html' with value=trends.sales good='up' period=trends.period %}
           </div>
         </div>
       </div>
@@ -126,10 +125,8 @@
         <div class="ms-2">
           <p class="text-white mb-1">Total Purchases</p>
           <div class="d-inline-flex align-items-center flex-wrap gap-2">
-            <h4 class="text-white">UGX {{ total_purchases|intcomma }}</h4>
-            <span class="badge badge-soft-danger"
-              ><i class="ti ti-arrow-down me-1"></i>-22%</span
-            >
+            <h4 class="text-white">UGX {{ total_purchases|floatformat:0|intcomma }}</h4>
+            {% include 'basic/dashboards/_trend_badge.html' with value=trends.purchases good='down' period=trends.period %}
           </div>
         </div>
       </div>
@@ -144,10 +141,8 @@
         <div class="ms-2">
           <p class="text-white mb-1">Total Expenses</p>
           <div class="d-inline-flex align-items-center flex-wrap gap-2">
-            <h4 class="text-white">UGX {{ total_expenses|intcomma }}</h4>
-            <span class="badge badge-soft-success"
-              ><i class="ti ti-arrow-up me-1"></i>+22%</span
-            >
+            <h4 class="text-white">UGX {{ total_expenses|floatformat:0|intcomma }}</h4>
+            {% include 'basic/dashboards/_trend_badge.html' with value=trends.expenses good='down' period=trends.period %}
           </div>
         </div>
       </div>
@@ -162,10 +157,8 @@
         <div class="ms-2">
           <p class="text-white mb-1">Net Profit</p>
           <div class="d-inline-flex align-items-center flex-wrap gap-2">
-            <h4 class="text-white">UGX {{ net_profit|intcomma}}</h4>
-            <span class="badge badge-soft-success"
-              ><i class="ti ti-arrow-up me-1"></i>+22%</span
-            >
+            <h4 class="text-white">UGX {{ net_profit|floatformat:0|intcomma }}</h4>
+            {% include 'basic/dashboards/_trend_badge.html' with value=trends.net_profit good='up' period=trends.period %}
           </div>
         </div>
       </div>
@@ -182,7 +175,7 @@
           class="d-flex align-items-center justify-content-between mb-3 pb-3 border-bottom"
         >
           <div>
-            <h4 class="mb-1">UGX {{ net_profit|floatformat:0 }}</h4>
+            <h4 class="mb-1">UGX {{ net_profit|floatformat:0|intcomma }}</h4>
             <p>Profit</p>
           </div>
           <span class="revenue-icon bg-cyan-transparent text-cyan">
@@ -238,7 +231,7 @@
           class="d-flex align-items-center justify-content-between mb-3 pb-3 border-bottom"
         >
           <div>
-            <h4 class="mb-1">UGX {{ total_expenses|floatformat:0 }}</h4>
+            <h4 class="mb-1">UGX {{ total_expenses|floatformat:0|intcomma }}</h4>
             <p>Total Expenses</p>
           </div>
           <span class="revenue-icon bg-orange-transparent text-orange">
@@ -300,16 +293,7 @@
           ></span>
           <h5 class="card-title mb-0">Sales & Purchase</h5>
         </div>
-        <ul class="nav btn-group custom-btn-group">
-          <a class="btn btn-outline-light" href="javascript:void(0);">1D</a>
-          <a class="btn btn-outline-light" href="javascript:void(0);">1W</a>
-          <a class="btn btn-outline-light" href="javascript:void(0);">1M</a>
-          <a class="btn btn-outline-light" href="javascript:void(0);">3M</a>
-          <a class="btn btn-outline-light" href="javascript:void(0);">6M</a>
-          <a class="btn btn-outline-light active" href="javascript:void(0);"
-            >1Y</a
-          >
-        </ul>
+        <span class="text-muted fs-13">Last 12 months</span>
       </div>
       <div class="card-body pb-0">
         <div>
@@ -319,14 +303,14 @@
                 <i class="ti ti-circle-filled fs-8 text-primary-300 me-1"></i
                 >Total Purchase
               </p>
-              <h4>3K</h4>
+              <h4>UGX {{ sales_chart_data.total_purchases|floatformat:0|intcomma }}</h4>
             </div>
             <div class="border p-2 br-8">
               <p class="d-inline-flex align-items-center mb-1">
                 <i class="ti ti-circle-filled fs-8 text-primary me-1"></i>Total
                 Sales
               </p>
-              <h4>1K</h4>
+              <h4>UGX {{ sales_chart_data.total_sales|floatformat:0|intcomma }}</h4>
             </div>
           </div>
           <div class="mt-4" style="height:400px;">
@@ -376,7 +360,7 @@
                 <i class="ti ti-shopping-cart"></i>
               </div>
               <p class="mb-1">Orders</p>
-              <h5>{{total_sale_orders}}</h5>
+              <h5>{{ total_sale_orders_all }}</h5>
             </div>
           </div>
         </div>
@@ -386,55 +370,30 @@
           class="d-flex align-items-center justify-content-between flex-wrap gap-3"
         >
           <h5>Customers Overview</h5>
-          <div class="dropdown dropdown-wraper">
-            <a
-              href="javascript:void(0);"
-              class="dropdown-toggle btn btn-sm btn-white"
-              data-bs-toggle="dropdown"
-              aria-expanded="false"
-            >
-              <i class="ti ti-calendar me-1"></i>Today
-            </a>
-            <ul class="dropdown-menu p-3">
-              <li>
-                <a href="javascript:void(0);" class="dropdown-item">Today</a>
-              </li>
-              <li>
-                <a href="javascript:void(0);" class="dropdown-item">Weekly</a>
-              </li>
-              <li>
-                <a href="javascript:void(0);" class="dropdown-item">Monthly</a>
-              </li>
-            </ul>
-          </div>
+          <span class="text-muted fs-13">Last {{ customer_chart_data.days }} days</span>
         </div>
         <div class="row align-items-center">
           <div class="col-sm-5">
             <div style="height:220px;">
               <canvas id="customerChart"></canvas>
             </div>
+            {% if not customer_chart_data.first_time and not customer_chart_data.returning %}
+              <p class="text-muted text-center fs-13 mb-0">No sales to customers in the last {{ customer_chart_data.days }} days</p>
+            {% endif %}
 
           </div>
           <div class="col-sm-7">
             <div class="row gx-0">
               <div class="col-sm-6">
                 <div class="text-center border-end">
-                  <h2 class="mb-1">5.5K</h2>
+                  <h2 class="mb-1">{{ customer_chart_data.first_time }}</h2>
                   <p class="text-orange mb-2">First Time</p>
-                  <span
-                    class="badge badge-success badge-xs d-inline-flex align-items-center"
-                    ><i class="ti ti-arrow-up-left me-1"></i>25%</span
-                  >
                 </div>
               </div>
               <div class="col-sm-6">
                 <div class="text-center">
-                  <h2 class="mb-1">3.5K</h2>
+                  <h2 class="mb-1">{{ customer_chart_data.returning }}</h2>
                   <p class="text-teal mb-2">Return</p>
-                  <span
-                    class="badge badge-success badge-xs d-inline-flex align-items-center"
-                    ><i class="ti ti-arrow-up-left me-1"></i>21%</span
-                  >
                 </div>
               </div>
             </div>
@@ -448,7 +407,7 @@
 <div class="row">
   <!-- Top Selling Products -->
   <div class="col-xxl-4 col-md-6 d-flex">
-    <div class="card flex-fill">
+    <div class="card flex-fill" data-period-card>
       <div
         class="card-header d-flex justify-content-between align-items-center flex-wrap gap-3"
       >
@@ -458,46 +417,30 @@
           ></span>
           <h5 class="card-title mb-0">Top Selling Products</h5>
         </div>
-        <div class="dropdown">
-          <a
-            href="javascript:void(0);"
-            class="dropdown-toggle btn btn-sm btn-white"
-            data-bs-toggle="dropdown"
-            aria-expanded="false"
-          >
-            <i class="ti ti-calendar me-1"></i>Today
-          </a>
-          <ul class="dropdown-menu p-3">
-            <li>
-              <a href="javascript:void(0);" class="dropdown-item">Today</a>
-            </li>
-            <li>
-              <a href="javascript:void(0);" class="dropdown-item">Weekly</a>
-            </li>
-            <li>
-              <a href="javascript:void(0);" class="dropdown-item">Monthly</a>
-            </li>
-          </ul>
-        </div>
+        {% include "basic/dashboards/partials/period_dropdown.html" with selected="monthly" %}
       </div>
       <div class="card-body">
-        {% for product in top_selling_products %}
-        <div class="d-flex align-items-center justify-content-between mb-4">
-          <div class="d-flex align-items-center">
-            <a href="javascript:void(0);" class="avatar avatar-lg">
-              <img src="#" alt="img" />
-            </a>
-            <div class="ms-2">
-              <h6 class="fw-bold mb-1">
-                <a href="javascript:void(0);">{{product.product__name}}</a>
-              </h6>
-              <p class="fs-13">ID : #{{product.product__id}}</p>
+        {% for period in admin_card_periods %}
+        <div data-period-pane="{{ period.key }}" {% if period.key != "monthly" %}hidden{% endif %}>
+          {% for product in period.top_selling %}
+          <div class="d-flex align-items-center justify-content-between mb-4">
+            <div class="d-flex align-items-center">
+              <span class="avatar avatar-lg bg-soft-pink text-pink rounded fs-20">
+                <i class="ti ti-package"></i>
+              </span>
+              <div class="ms-2">
+                <h6 class="fw-bold mb-1">{{ product.product__name }}</h6>
+                <p class="fs-13 mb-0">SKU: {{ product.product__sku|default:"—" }}{% if product.product__category__name %} · {{ product.product__category__name }}{% endif %}</p>
+              </div>
+            </div>
+            <div class="text-end">
+              <p class="fs-13 mb-1">Sold</p>
+              <h6 class="text-primary fw-medium">{{ product.total_sold|floatformat:"-2"|intcomma }} {{ product.base_unit }}</h6>
             </div>
           </div>
-          <div class="text-end">
-            <p class="fs-13 mb-1">Sold</p>
-            <h6 class="text-primary fw-medium">{{product.total_sold}}</h6>
-          </div>
+          {% empty %}
+          <p class="text-muted text-center mb-0">No sales in this period.</p>
+          {% endfor %}
         </div>
         {% endfor %}
       </div>
@@ -517,31 +460,31 @@
           ></span>
           <h5 class="card-title mb-0">Low Stock Products</h5>
         </div>
-        <a href="#" class="fs-13 fw-medium text-decoration-underline"
-          >View All</a
+        <a href="{% url 'all_stores_inventory' %}" class="fs-13 fw-medium text-decoration-underline"
+          >View All ({{ low_stock_count }})</a
         >
       </div>
       <div class="card-body">
-        {% for product in low_stock_products %}
+        {% for item in low_stock_products|slice:":5" %}
         <div class="d-flex align-items-center justify-content-between mb-4">
           <div class="d-flex align-items-center">
-            <a href="javascript:void(0);" class="avatar avatar-lg">
-              <img src="#" alt="img" />
-            </a>
+            <span class="avatar avatar-lg bg-soft-danger text-danger rounded fs-20">
+              <i class="ti ti-package"></i>
+            </span>
             <div class="ms-2">
-              <h6 class="fw-bold mb-1">
-                <a href="javascript:void(0);">{{product.product.name}}</a>
-              </h6>
-              <p class="fs-13">ID : #{{product.product.sku}}</p>
-              <p class="fs-13 text-muted">{{product.store.name}}</p>
+              <h6 class="fw-bold mb-1">{{ item.product.name }}</h6>
+              <p class="fs-13 mb-0">SKU: {{ item.product.sku|default:"—" }}</p>
+              <p class="fs-13 text-muted mb-0">{{ item.store.name }}</p>
             </div>
           </div>
           <div class="text-end">
-            <p class="fs-13 mb-1">Instock</p>
-            <h6 class="text-orange fw-medium">{{product.quantity_in_stock}}</h6>
-            <p class="fs-12 text-muted">Reorder: {{product.reorder_level}}</p>
+            <p class="fs-13 mb-1">In stock</p>
+            <h6 class="text-orange fw-medium">{{ item.quantity_in_stock|intcomma }}</h6>
+            <p class="fs-12 text-muted mb-0">Reorder: {{ item.reorder_level|intcomma }}</p>
           </div>
         </div>
+        {% empty %}
+        <p class="text-muted text-center mb-0">No products below their reorder level.</p>
         {% endfor %}
       </div>
     </div>
@@ -550,7 +493,7 @@
 
   <!-- Recent Sales -->
   <div class="col-xxl-4 col-md-12 d-flex">
-    <div class="card flex-fill">
+    <div class="card flex-fill" data-period-card>
       <div
         class="card-header d-flex justify-content-between align-items-center flex-wrap gap-3"
       >
@@ -560,30 +503,29 @@
           ></span>
           <h5 class="card-title mb-0">Recent Sales</h5>
         </div>
-        <div class="dropdown">
-          <a
-            href="javascript:void(0);"
-            class="dropdown-toggle btn btn-sm btn-white"
-            data-bs-toggle="dropdown"
-            aria-expanded="false"
-          >
-            <i class="ti ti-calendar me-1"></i>Weekly
-          </a>
-          <ul class="dropdown-menu p-3">
-            <li>
-              <a href="javascript:void(0);" class="dropdown-item">Today</a>
-            </li>
-            <li>
-              <a href="javascript:void(0);" class="dropdown-item">Weekly</a>
-            </li>
-            <li>
-              <a href="javascript:void(0);" class="dropdown-item">Monthly</a>
-            </li>
-          </ul>
-        </div>
+        {% include "basic/dashboards/partials/period_dropdown.html" with selected="weekly" %}
       </div>
       <div class="card-body">
-        <div id="recent-sales-list"></div>
+        {% for period in admin_card_periods %}
+        <div data-period-pane="{{ period.key }}" {% if period.key != "weekly" %}hidden{% endif %}>
+          {% for sale in period.recent_sales %}
+          <div class="d-flex align-items-center justify-content-between mb-4">
+            <div>
+              <h6 class="fw-bold mb-1">
+                <a href="{% url 'sales_detail' sale.pk %}">{{ sale.receipt_no|default:sale.pk }}</a>
+              </h6>
+              <p class="fs-13 mb-0">{{ sale.customer.name|default:"Walk-in" }} · {{ sale.sale_date|date:"d M Y" }}</p>
+            </div>
+            <div class="text-end">
+              <p class="fs-13 mb-1">UGX {{ sale.total_amount|floatformat:0|intcomma }}</p>
+              <span class="badge {% if sale.status == 'FULFILLED' %}bg-success{% elif sale.status == 'PARTIALLY_PAID' %}bg-warning{% else %}bg-danger{% endif %}">{{ sale.get_status_display }}</span>
+            </div>
+          </div>
+          {% empty %}
+          <p class="text-muted text-center mb-0">No sales in this period.</p>
+          {% endfor %}
+        </div>
+        {% endfor %}
       </div>
     </div>
   </div>
@@ -601,50 +543,24 @@
           <span class="title-icon bg-soft-danger fs-16 me-2"
             ><i class="ti ti-alert-triangle"></i
           ></span>
-          <h5 class="card-title mb-0">Sales Statics</h5>
+          <h5 class="card-title mb-0">Sales Statistics</h5>
         </div>
-        <div class="dropdown">
-          <a
-            href="javascript:void(0);"
-            class="dropdown-toggle btn btn-sm btn-white"
-            data-bs-toggle="dropdown"
-            aria-expanded="false"
-          >
-            <i class="ti ti-calendar me-1"></i>2025
-          </a>
-          <ul class="dropdown-menu p-3">
-            <li>
-              <a href="javascript:void(0);" class="dropdown-item">2025</a>
-            </li>
-            <li>
-              <a href="javascript:void(0);" class="dropdown-item">2022</a>
-            </li>
-            <li>
-              <a href="javascript:void(0);" class="dropdown-item">2021</a>
-            </li>
-          </ul>
-        </div>
+        <span class="text-muted fs-13"><i class="ti ti-calendar me-1"></i>{{ revenue_chart_data.year }}</span>
       </div>
       <div class="card-body pb-0">
         <div class="d-flex align-items-center flex-wrap gap-2">
           <div class="border p-2 br-8">
             <h5 class="d-inline-flex align-items-center text-teal">
-              UGX {{ total_revenue|floatformat:0 }}<span
-                class="badge badge-success badge-xs d-inline-flex align-items-center ms-2"
-                ><i class="ti ti-arrow-up-left me-1"></i>25%</span
-              >
+              UGX {{ revenue_chart_data.total_revenue|floatformat:0|intcomma }}
           
             </h5>
-            <p>Revenue</p>
+            <p>Revenue {{ revenue_chart_data.year }}</p>
           </div>
           <div class="border p-2 br-8">
             <h5 class="d-inline-flex align-items-center text-orange">
-              UGX {{ total_expenses|floatformat:0 }}<span
-                class="badge badge-danger badge-xs d-inline-flex align-items-center ms-2"
-                ><i class="ti ti-arrow-down-right me-1"></i>25%</span
-              >
+              UGX {{ revenue_chart_data.total_expenses|floatformat:0|intcomma }}
             </h5>
-            <p>Expense</p>
+            <p>Expenses {{ revenue_chart_data.year }}</p>
           </div>
         </div>
         
@@ -735,7 +651,7 @@
                         {{ sale.status|title }}
                       </span>
                     </td>
-                    <td class="fs-16 fw-bold text-gray-9">UGX {{ sale.total_amount|intcomma }}</td>
+                    <td class="fs-16 fw-bold text-gray-9">UGX {{ sale.total_amount|floatformat:0|intcomma }}</td>
                   </tr>
                   {% empty %}
                   <tr><td colspan="4" class="text-center">No recent sales found.</td></tr>
@@ -767,7 +683,7 @@
                         <i class="ti ti-circle-filled fs-5 me-1"></i>{{ purchase.status|title }}
                       </span>
                     </td>
-                    <td class="text-gray-9">UGX {{ purchase.total_cost|intcomma }}</td>
+                    <td class="text-gray-9">UGX {{ purchase.total_cost|floatformat:0|intcomma }}</td>
                   </tr>
                   {% empty %}
                   <tr><td colspan="4" class="text-center">No recent purchases found.</td></tr>
@@ -798,7 +714,7 @@
                       </h6>
                     </td>
                     <td>{{ expense.category.name|default:"-" }}</td>
-                    <td class="text-gray-9">UGX {{ expense.amount|intcomma }}</td>
+                    <td class="text-gray-9">UGX {{ expense.amount|floatformat:0|intcomma }}</td>
                   </tr>
                   {% empty %}
                   <tr><td colspan="4" class="text-center">No expenses found.</td></tr>
@@ -1035,7 +951,7 @@
             </div>
           </div>
           <div class="text-end">
-            <h5>UGX {{ customer.total_sales|intcomma }}</h5>
+            <h5>UGX {{ customer.total_sales|floatformat:0|intcomma }}</h5>
           </div>
         </div>
         {% empty %}
@@ -1048,7 +964,7 @@
 
   <!-- Top Categories -->
   <div class="col-xxl-4 col-md-6 d-flex">
-    <div class="card flex-fill">
+    <div class="card flex-fill" data-period-card data-period-chart="top-category">
       <div
         class="card-header d-flex justify-content-between align-items-center flex-wrap gap-3"
       >
@@ -1058,27 +974,7 @@
           ></span>
           <h5 class="card-title mb-0">Top Categories</h5>
         </div>
-        <div class="dropdown">
-          <a
-            href="javascript:void(0);"
-            class="dropdown-toggle btn btn-sm btn-white"
-            data-bs-toggle="dropdown"
-            aria-expanded="false"
-          >
-            <i class="ti ti-calendar me-1"></i>Weekly
-          </a>
-          <ul class="dropdown-menu p-3">
-            <li>
-              <a href="javascript:void(0);" class="dropdown-item">Today</a>
-            </li>
-            <li>
-              <a href="javascript:void(0);" class="dropdown-item">Weekly</a>
-            </li>
-            <li>
-              <a href="javascript:void(0);" class="dropdown-item">Monthly</a>
-            </li>
-          </ul>
-        </div>
+        {% include "basic/dashboards/partials/period_dropdown.html" with selected="monthly" %}
       </div>
       <div class="card-body">
         <div
@@ -1088,15 +984,19 @@
             <canvas id="top-category" height="230" width="200"></canvas>
           </div>
           <div>
-            {% for category in top_categories %}
-            <div class="category-item">
-              <p class="fs-13 mb-1">{{ category.name }}</p>
-              <h2 class="d-flex align-items-center">
-                {{ category.total_sales|default:0 }}<span class="fs-13 fw-normal text-default ms-1">Sales</span>
-              </h2>
+            {% for period in admin_card_periods %}
+            <div data-period-pane="{{ period.key }}" {% if period.key != "monthly" %}hidden{% endif %}>
+              {% for category in period.top_categories %}
+              <div class="category-item">
+                <p class="fs-13 mb-1">{{ category.name }}</p>
+                <h2 class="d-flex align-items-center">
+                  {{ category.total_sales|default:0|floatformat:"-2"|intcomma }}<span class="fs-13 fw-normal text-default ms-1">units sold</span>
+                </h2>
+              </div>
+              {% empty %}
+              <div class="text-center text-muted">No sales in this period.</div>
+              {% endfor %}
             </div>
-            {% empty %}
-            <div class="text-center text-muted">No top categories found.</div>
             {% endfor %}
           </div>
         </div>
@@ -1305,54 +1205,91 @@
 <script>
   document.addEventListener('DOMContentLoaded', function() {
     // Close day form submission
-    document.getElementById('close-day-form').addEventListener('submit', function(e) {
-      e.preventDefault();
-      const form = e.target;
-      const data = new FormData(form);
-      fetch(form.action, {
-        method: 'POST',
-        headers: { 'X-CSRFToken': data.get('csrfmiddlewaretoken') },
-        body: data,
-      })
-        .then((response) => response.json())
-        .then((data) => {
-          const resultDiv = document.getElementById('close-day-result');
-          if (data.success) {
-            resultDiv.innerHTML =
-              '<div class="alert alert-success">Day closed and summary generated successfully!</div>';
-          } else {
-            resultDiv.innerHTML =
-              '<div class="alert alert-danger">Error: ' +
-              (data.error || 'Unknown error') +
-              '</div>';
-          }
-        })
-        .catch(() => {
-          document.getElementById('close-day-result').innerHTML =
-            '<div class="alert alert-danger">Request failed.</div>';
-        });
-    });
+    (function () {
+      var form = document.getElementById('close-day-form');
+      var resultDiv = document.getElementById('close-day-result');
+      var ugx = function (n) { return 'UGX ' + Number(n || 0).toLocaleString(); };
+      var esc = function (t) { var d = document.createElement('div'); d.textContent = t == null ? '' : String(t); return d.innerHTML; };
 
-    // Initialize category chart with Django data
+      function showSummary(s) {
+        var diff = s.difference;
+        var diffText = diff === 0 ? '<span class="text-success">Balanced</span>'
+          : diff > 0 ? '<span class="text-warning">' + ugx(diff) + ' over</span>'
+          : '<span class="text-danger">' + ugx(-diff) + ' short</span>';
+        var rows = [
+          ['Opening balance', ugx(s.opening)],
+          ['+ Cash sales', ugx(s.cash_sales)],
+          ["+ Customers' cash payments", ugx(s.customer_payments)],
+          ['− Refunds (cancelled cash sales)', ugx(s.refunds)],
+          ['− Cash expenses', ugx(s.expenses)],
+          ['− Cash paid to suppliers', ugx(s.purchases)]
+        ].concat(s.from_bank ? [['+ Cash withdrawn from the bank', ugx(s.from_bank)]] : [],
+                 s.to_bank ? [['− Cash taken to the bank', ugx(s.to_bank)]] : []).concat([
+          ['<strong>Expected in till</strong>', '<strong>' + ugx(s.expected) + '</strong>'],
+          ['<strong>Counted</strong>', '<strong>' + ugx(s.counted) + '</strong>'],
+          ['<strong>Difference</strong>', '<strong>' + diffText + '</strong>']
+        ]);
+        var html = '<div class="alert ' + (diff === 0 ? 'alert-success' : 'alert-warning') + ' mb-0">'
+          + '<div class="fw-medium mb-2">' + esc(s.store) + ' closed for ' + esc(s.date) + '</div>'
+          + '<table class="table table-sm mb-0 bg-transparent" style="max-width:460px">'
+          + rows.map(function (r) { return '<tr><td class="bg-transparent">' + r[0] + '</td><td class="text-end bg-transparent">' + r[1] + '</td></tr>'; }).join('')
+          + '</table>';
+        if (s.unassigned_payments && s.unassigned_payments.length) {
+          html += '<p class="fs-12 mb-0 mt-2">Not counted: cash payments not linked to any sale, so their store is unknown: '
+            + s.unassigned_payments.map(function (p) { return esc(p.customer) + ' ' + ugx(p.amount); }).join(', ') + '.</p>';
+        }
+        resultDiv.innerHTML = html + '</div>';
+      }
+
+      function submit(confirmOverwrite) {
+        form.elements['confirm_overwrite'].value = confirmOverwrite ? '1' : '';
+        var data = new FormData(form);
+        var btn = form.querySelector('button[type="submit"]');
+        btn.disabled = true;
+        fetch(form.action, {
+          method: 'POST',
+          headers: { 'X-CSRFToken': data.get('csrfmiddlewaretoken') },
+          body: data,
+        })
+          .then(function (response) { return response.json(); })
+          .then(function (data) {
+            if (data.success) {
+              showSummary(data.summary);
+            } else if (data.needs_confirmation) {
+              resultDiv.innerHTML = '<div class="alert alert-warning d-flex flex-wrap align-items-center gap-2 mb-0">'
+                + '<span>' + esc(data.error) + '</span>'
+                + '<button type="button" class="btn btn-sm btn-warning" id="close-day-again">Close again</button>'
+                + '<button type="button" class="btn btn-sm btn-outline-secondary" id="close-day-cancel">Cancel</button></div>';
+              document.getElementById('close-day-again').onclick = function () { submit(true); };
+              document.getElementById('close-day-cancel').onclick = function () { resultDiv.innerHTML = ''; };
+            } else {
+              resultDiv.innerHTML = '<div class="alert alert-danger mb-0">' + esc(data.error || 'Unknown error') + '</div>';
+            }
+          })
+          .catch(function () {
+            resultDiv.innerHTML = '<div class="alert alert-danger mb-0">Request failed.</div>';
+          })
+          .finally(function () { btn.disabled = false; });
+      }
+
+      form.addEventListener('submit', function (e) { e.preventDefault(); submit(false); });
+    })();
+
+    // Top Categories pie: one data set per Today / Weekly / Monthly period
+    var categoryData = JSON.parse(document.getElementById('top-categories-by-period').textContent);
     var ctx = document.getElementById('top-category');
     if (ctx && window.Chart) {
-      var labels = [
-        {% for category in top_categories %}'{{ category.name|escapejs }}'{% if not forloop.last %}, {% endif %}{% endfor %}
-      ];
-      var data = [
-        {% for category in top_categories %}{{ category.total_sales|default:0 }}{% if not forloop.last %}, {% endif %}{% endfor %}
-      ];
       var backgroundColors = [
         '#4dc9f6', '#f67019', '#f53794', '#537bc4', '#acc236', '#166a8f', '#00a950', '#58595b', '#8549ba'
       ];
-      
-      new Chart(ctx, {
+      var initial = categoryData.monthly || { labels: [], data: [] };
+      window.topCategoryChart = new Chart(ctx, {
         type: 'pie',
         data: {
-          labels: labels,
+          labels: initial.labels,
           datasets: [{
-            data: data,
-            backgroundColor: backgroundColors.slice(0, labels.length),
+            data: initial.data,
+            backgroundColor: backgroundColors.slice(0, initial.labels.length),
           }]
         },
         options: {
@@ -1363,20 +1300,40 @@
           }
         }
       });
+      window.topCategoryChart.$periodData = categoryData;
+      window.topCategoryChart.$colors = backgroundColors;
     }
 
-    // Calendar functionality using Django's order_stats data
-    const orderStats = [
-      {% for stat in order_stats %}
-      { date: '{{ stat.date }}', count: {{ stat.count }} },
-      {% endfor %}
-    ];
-    
-    const orderStatsMap = new Map();
-    orderStats.forEach(stat => {
-      orderStatsMap.set(stat.date, stat.count);
+    // Today / Weekly / Monthly dropdowns: show the chosen period's pane
+    document.querySelectorAll('[data-period-card]').forEach(function (card) {
+      card.querySelectorAll('[data-period]').forEach(function (link) {
+        link.addEventListener('click', function () {
+          var key = link.dataset.period;
+          card.querySelectorAll('[data-period-pane]').forEach(function (pane) {
+            pane.hidden = pane.dataset.periodPane !== key;
+          });
+          card.querySelector('[data-period-label]').textContent = link.textContent.trim();
+          var chart = card.dataset.periodChart === 'top-category' ? window.topCategoryChart : null;
+          if (chart) {
+            var d = chart.$periodData[key] || { labels: [], data: [] };
+            chart.data.labels = d.labels;
+            chart.data.datasets[0].data = d.data;
+            chart.data.datasets[0].backgroundColor = chart.$colors.slice(0, d.labels.length);
+            chart.update();
+          }
+        });
+      });
     });
-    
+
+    // Orders Calendar: sale counts per day (last ~13 months, all users)
+    const calendarCounts = JSON.parse(document.getElementById('calendar-counts').textContent);
+    const orderStatsMap = new Map(Object.entries(calendarCounts));
+    function escapeHtml(text) {
+      const div = document.createElement('div');
+      div.textContent = text == null ? '' : String(text);
+      return div.innerHTML;
+    }
+
     let currentDate = new Date();
     let currentMonth = currentDate.getMonth();
     let currentYear = currentDate.getFullYear();
@@ -1465,8 +1422,8 @@
                       listContainer.innerHTML = data.orders.map(order => `
                         <div class="d-flex justify-content-between align-items-center mb-2 p-2 border rounded">
                           <div>
-                            <span class="fw-medium">#${order.id}</span>
-                            <span class="text-muted ms-2">${order.customer}</span>
+                            <span class="fw-medium">${escapeHtml(order.receipt_no || ('#' + order.id))}</span>
+                            <span class="text-muted ms-2">${escapeHtml(order.customer)}</span>
                           </div>
                           <div>
                             <span class="badge bg-${order.status_color || 'secondary'}">${order.status || 'Completed'}</span>
@@ -1526,28 +1483,22 @@
   });
 </script>
 
-<!-- Your Other Charts - COMPLETELY UNCHANGED -->
+<!-- Revenue/expense, sales/purchase and customer charts: data from the view -->
 <script>
   document.addEventListener("DOMContentLoaded", function () {
     const ctx = document
       .getElementById("salesStatisticsChart")
       .getContext("2d");
+    const revenueData = JSON.parse(document.getElementById("revenue-chart-data").textContent);
 
     new Chart(ctx, {
       type: "line",   // change to 'bar' if needed
       data: {
-        labels: [
-          "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-          "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
-        ],
+        labels: revenueData.labels,
         datasets: [
           {
             label: "Revenue (UGX)",
-            data: [
-              1200000, 1900000, 1500000, 2200000,
-              2800000, 3200000, 3000000, 3500000,
-              3700000, 4000000, 4200000, 4500000
-            ],
+            data: revenueData.revenue,
             borderColor: "#20c997",
             backgroundColor: "rgba(32, 201, 151, 0.2)",
             tension: 0.4,
@@ -1555,11 +1506,7 @@
           },
           {
             label: "Expense (UGX)",
-            data: [
-              800000, 1000000, 950000, 1200000,
-              1400000, 1600000, 1500000, 1800000,
-              2000000, 2200000, 2300000, 2500000
-            ],
+            data: revenueData.expenses,
             borderColor: "#fd7e14",
             backgroundColor: "rgba(253, 126, 20, 0.2)",
             tension: 0.4,
@@ -1602,26 +1549,24 @@
 document.addEventListener("DOMContentLoaded", function () {
 
   const ctx = document.getElementById("salesDayChart").getContext("2d");
+  const salesData = JSON.parse(document.getElementById("sales-chart-data").textContent);
 
   new Chart(ctx, {
     type: "bar",   // mixed chart
     data: {
-      labels: [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
-      ],
+      labels: salesData.labels,
       datasets: [
         {
           type: "bar",
           label: "Total Purchase",
-          data: [300, 400, 350, 500, 600, 550, 700, 750, 800, 850, 900, 950],
+          data: salesData.purchases,
           backgroundColor: "rgba(13,110,253,0.4)",
           borderRadius: 6
         },
         {
           type: "line",
           label: "Total Sales",
-          data: [200, 250, 300, 350, 400, 450, 500, 550, 600, 650, 700, 750],
+          data: salesData.sales,
           borderColor: "#0d6efd",
           backgroundColor: "rgba(13,110,253,0.2)",
           tension: 0.4,
@@ -1639,7 +1584,7 @@ document.addEventListener("DOMContentLoaded", function () {
         tooltip: {
           callbacks: {
             label: function(context) {
-              return context.dataset.label + ": " + context.raw.toLocaleString();
+              return context.dataset.label + ": UGX " + context.raw.toLocaleString();
             }
           }
         }
@@ -1659,13 +1604,14 @@ document.addEventListener("DOMContentLoaded", function () {
 document.addEventListener("DOMContentLoaded", function () {
 
   const ctx = document.getElementById("customerChart").getContext("2d");
+  const customerData = JSON.parse(document.getElementById("customer-chart-data").textContent);
 
   new Chart(ctx, {
     type: "doughnut",
     data: {
       labels: ["First Time", "Return"],
       datasets: [{
-        data: [5500, 3500],  // static values (5.5K & 3.5K)
+        data: [customerData.first_time, customerData.returning],
         backgroundColor: [
           "#fd7e14",   // orange
           "#20c997"    // teal

@@ -20,7 +20,19 @@ class QuickCustomerForm(forms.ModelForm):
 class PaymentForm(ModelForm):
     class Meta:
         model = Payment
-        fields = ['customer', 'amount', 'payment_method', 'reference', 'note']
+        fields = ['customer', 'amount', 'payment_method', 'store', 'reference', 'note']
+        labels = {'store': 'Received at (store)'}
+        help_texts = {'store': "The store whose till or account took the money; it's counted in that store's cash."}
 
         widgets = {
             'customer': forms.HiddenInput(),}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['store'].required = True
+
+    def clean_amount(self):
+        amount = self.cleaned_data.get('amount')
+        if amount is not None and amount <= 0:
+            raise forms.ValidationError('Enter an amount greater than 0.')
+        return amount

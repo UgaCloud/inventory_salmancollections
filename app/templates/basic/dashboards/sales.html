@@ -57,7 +57,7 @@
         <div class="ms-2">
           <p class="text-white mb-1">Today's Sales</p>
           <div class="d-inline-flex align-items-center flex-wrap gap-2">
-            <h4 class="text-white">UGX {{ total_sales_per_user|default:"0"|intcomma }}</h4>
+            <h4 class="text-white">UGX {{ total_sales_per_user|default:0|floatformat:0|intcomma }}</h4>
             <span class="badge badge-soft-primary">
               <i class="ti ti-arrow-up me-1"></i>Today
             </span>
@@ -75,7 +75,7 @@
         <div class="ms-2">
           <p class="text-white mb-1">Payments Received</p>
           <div class="d-inline-flex align-items-center flex-wrap gap-2">
-            <h4 class="text-white">UGX {{ total_payments_received| default:"0"|intcomma }}</h4>
+            <h4 class="text-white">UGX {{ total_payments_received|default:0|floatformat:0|intcomma }}</h4>
             <span class="badge badge-soft-success">
               <i class="ti ti-checks me-1"></i>Collected
             </span>
@@ -93,7 +93,7 @@
         <div class="ms-2">
           <p class="text-white mb-1">Outstanding Balance</p>
           <div class="d-inline-flex align-items-center flex-wrap gap-2">
-            <h4 class="text-white">UGX {{ total_outstanding_balances| default:"0"|intcomma }}</h4>
+            <h4 class="text-white">UGX {{ total_outstanding_balances|default:0|floatformat:0|intcomma }}</h4>
             <span class="badge badge-soft-warning">
               <i class="ti ti-alert-circle me-1"></i>Due
             </span>
@@ -131,7 +131,7 @@
           <i class="ti ti-cash"></i>
         </div>
         <h5 class="text-success mb-1">Today's Collections</h5>
-        <h3 class="mb-1">UGX {{ total_payments_received|default:"0"|intcomma }}</h3>
+        <h3 class="mb-1">UGX {{ total_payments_received|default:0|floatformat:0|intcomma }}</h3>
         <p class="text-muted mb-0">
           <span class="text-success">
             <i class="ti ti-trending-up me-1"></i>
@@ -149,7 +149,7 @@
           <i class="ti ti-receipt-off"></i>
         </div>
         <h5 class="text-warning mb-1">Today's Credit Sales</h5>
-        <h3 class="mb-1">UGX {{ todays_credit_sales|default:"0"|intcomma }}</h3>
+        <h3 class="mb-1">UGX {{ todays_credit_sales|default:0|floatformat:0|intcomma }}</h3>
         <p class="text-muted mb-0">
           <span class="text-warning">
             <i class="ti ti-clock me-1"></i>
@@ -221,9 +221,9 @@
                   </div>
                 </td>
                 <td>{{ sale.created_at|date:"M d, Y" }}</td>
-                <td class="fw-medium">UGX {{ sale.total_amount|intcomma }}</td>
-                <td class="text-success fw-medium">UGX {{ sale.amount_paid|default:"0"|intcomma }}</td>
-                <td class="text-warning fw-medium">UGX {{ sale.balance|default:"0"|intcomma }}</td>
+                <td class="fw-medium">UGX {{ sale.total_amount|floatformat:0|intcomma }}</td>
+                <td class="text-success fw-medium">UGX {{ sale.amount_paid|default:0|floatformat:0|intcomma }}</td>
+                <td class="text-warning fw-medium">UGX {{ sale.balance|default:0|floatformat:0|intcomma }}</td>
                 <td>
                   {% if sale.balance > 0 %}
                     <span class="badge bg-warning">Partial</span>
@@ -272,7 +272,7 @@
             </div>
           </div>
           <div class="text-end">
-            <h6 class="text-success">UGX {{ todays_fully_paid_sales.total_amount|default:"0"|intcomma }}</h6>
+            <h6 class="text-success">UGX {{ todays_fully_paid_sales.total_amount|default:0|floatformat:0|intcomma }}</h6>
           </div>
         </div>
         <div class="d-flex align-items-center justify-content-between mb-3 pb-3 border-bottom">
@@ -286,7 +286,7 @@
             </div>
           </div>
           <div class="text-end">
-            <h6 class="text-warning">UGX {{ todays_partially_paid_sales.total_received|default:"0"|intcomma }}</h6>
+            <h6 class="text-warning">UGX {{ todays_partially_paid_sales.total_received|default:0|floatformat:0|intcomma }}</h6>
           </div>
         </div>
         <div class="d-flex align-items-center justify-content-between">
@@ -300,7 +300,7 @@
             </div>
           </div>
           <div class="text-end">
-            <h6 class="text-danger">UGX {{ todays_unpaid_sales.total_amount|default:"0"|intcomma }}</h6>
+            <h6 class="text-danger">UGX {{ todays_unpaid_sales.total_amount|default:0|floatformat:0|intcomma }}</h6>
           </div>
         </div>
       </div>
@@ -336,7 +336,7 @@
             </div>
           </div>
           <div class="text-end">
-            <h6 class="text-warning">UGX {{ customer.balance|default:"0"|intcomma }}</h6>
+            <h6 class="text-warning">UGX {{ customer.balance|default:0|floatformat:0|intcomma }}</h6>
             <p class="fs-13 text-muted mb-0">Outstanding</p>
           </div>
         </div>
@@ -365,15 +365,15 @@
         <div class="row text-center mb-4">
           <div class="col-6">
             <div class="border-end">
-              <h4 class="text-primary mb-1">UGX {{ weekly_sales|default:"0"|intcomma }}</h4>
+              <h4 class="text-primary mb-1">UGX {{ weekly_sales|default:0|floatformat:0|intcomma }}</h4>
               <p class="text-muted mb-0">Weekly Sales</p>
-              <small class="text-success">UGX {{ weekly_payments|default:"0"|intcomma }} collected</small>
+              <small class="text-success">UGX {{ weekly_payments|default:0|floatformat:0|intcomma }} collected</small>
             </div>
           </div>
           <div class="col-6">
-            <h4 class="text-success mb-1">UGX {{ monthly_sales|default:"0"|intcomma }}</h4>
+            <h4 class="text-success mb-1">UGX {{ monthly_sales|default:0|floatformat:0|intcomma }}</h4>
             <p class="text-muted mb-0">Monthly Sales</p>
-            <small class="text-success">UGX {{ monthly_payments|default:"0"|intcomma }} collected</small>
+            <small class="text-success">UGX {{ monthly_payments|default:0|floatformat:0|intcomma }} collected</small>
           </div>
         </div>
         <div class="mb-3">
@@ -416,7 +416,7 @@
       <i class="ti ti-alert-circle fs-20 me-3"></i>
       <div>
         <h6 class="mb-1">Overdue Payments Alert!</h6>
-        <p class="mb-0">{{ overdue_payments|length }} customer{{ overdue_payments|length|pluralize }} {{ overdue_payments|length|pluralize:"has,have" }} overdue payments totaling UGX {{ total_overdue_amount|default:"0"|intcomma }}. 
+        <p class="mb-0">{{ overdue_payments|length }} customer{{ overdue_payments|length|pluralize }} {{ overdue_payments|length|pluralize:"has,have" }} overdue payments totaling UGX {{ total_overdue_amount|default:0|floatformat:0|intcomma }}. 
         <a href="{% url 'customer_list' %}" class="alert-link">View details</a></p>
       </div>
     </div>
@@ -427,7 +427,7 @@
       <i class="ti ti-alert-triangle fs-20 me-3"></i>
       <div>
         <h6 class="mb-1">Low Stock Alert!</h6>
-        <p class="mb-0">{{ low_stock_products|length }} product{{ low_stock_products|length|pluralize }} running low on stock. 
+        <p class="mb-0">{{ low_stock_count }} product{{ low_stock_count|pluralize }} running low on stock. 
         <a href="{% url 'products_page' %}" class="alert-link">View details</a></p>
       </div>
     </div>

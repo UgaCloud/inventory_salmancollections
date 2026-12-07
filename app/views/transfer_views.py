@@ -11,7 +11,7 @@ from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 from django.core.paginator import Paginator, PageNotAnInteger, EmptyPage
-from django.db.models import Sum, Q
+from django.db.models import Sum, Q, Count
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.core.paginator import Paginator as BasePaginator
@@ -39,6 +39,18 @@ from app.utils.utils import convert_to_base_units, convert_from_base_units, vali
 logger = logging.getLogger(__name__)
 
 
+def request_status_for_transfer(transfer_status):
+    """
+    Status a TransferRequest should have, given its StockTransfer's status.
+
+    A request whose transfer has been created but not dispatched stays
+    'approved'. It must never go back to 'pending', which means "awaiting
+    approval" and would put it back in the approval queue. Lists of approved
+    requests that still need a transfer filter on stock_transfers__isnull=True.
+    """
+    return 'approved' if transfer_status == 'pending' else transfer_status
+
+
 def sync_transfer_request_statuses_with_transfers():
     """Keep linked transfer requests aligned with their stock transfer status."""
     linked_transfers = StockTransfer.objects.select_related('transfer_request').filter(
@@ -47,8 +59,9 @@ def sync_transfer_request_statuses_with_transfers():
     requests_to_update = []
     for transfer in linked_transfers:
         tr = transfer.transfer_request
-        if tr and tr.status != transfer.status:
-            tr.status = transfer.status
+        expected_status = request_status_for_transfer(transfer.status)
+        if tr and tr.status != expected_status:
+            tr.status = expected_status
             if transfer.status == 'completed' and not tr.fulfilled_date:
                 tr.fulfilled_date = timezone.now()
             requests_to_update.append(tr)
@@ -151,7 +164,7 @@ def stock_transfer_detail(request, transfer_id):
                 'requested': f"{item.quantity} {item.units.name if item.units else ''}",
                 'base_units': item.base_quantity,
                 'base_unit_name': base_unit.unit.name if base_unit else "base units",
-                'conversion': f"1 {item.units.name if item.units else ''} = {item.product.unit_prices.get(unit=item.units).conversion_factor if item.units else 1} {base_unit.unit.name if base_unit else 'base units'}"
+                'conversion': f"1 {item.units.name if item.units else ''} = {ProductUnitPrice.for_unit(item.product, item.units).conversion_factor if item.units else 1} {base_unit.unit.name if base_unit else 'base units'}"
             })
         except:
             items_with_conversion.append({
@@ -206,62 +219,63 @@ def approved_transfer_requests_api(request):
 @require_http_methods(["POST"])
 def update_transfer_status(request, transfer_id):
     try:
-        transfer = get_object_or_404(StockTransfer, id=transfer_id)
-        
         if request.content_type == 'application/json':
             data = json.loads(request.body)
         else:
             data = request.POST
-        
+
         new_status = data.get('status')
         comments = data.get('comments', '')
-        
+
         valid_transitions = {
             'pending': ['in_transit', 'cancelled'],
             'in_transit': ['completed', 'cancelled'],
             'completed': [],
             'cancelled': [],
         }
-        
-        if new_status not in valid_transitions.get(transfer.status, []):
-            return JsonResponse({
-                'success': False,
-                'error': f'Invalid status transition from {transfer.status} to {new_status}'
-            }, status=400)
-        
-        old_status = transfer.status
-        transfer.status = new_status
-        
-        now = timezone.now()
-        user_name = request.user.get_full_name() or request.user.username
-        if new_status == 'in_transit':
-            transfer.started_date = now
-            transfer.started_by = user_name
-        elif new_status == 'completed':
-            transfer.completion_date = now
-            transfer.completed_by = user_name
-        elif new_status == 'cancelled':
-            transfer.cancellation_date = now
-            transfer.cancelled_by = user_name
-            transfer.cancellation_reason = data.get('cancellation_reason', comments)
-        
-        transfer.save()
 
-        # ── Sync the linked TransferRequest status ──────────────────────
-        if transfer.transfer_request:
-            tr = transfer.transfer_request
-            tr.status = new_status  # mirror exactly: in_transit, completed, cancelled
+        # Status change, request sync and inventory movement must succeed or
+        # fail together; otherwise a transfer can end up "completed" with no
+        # stock moved and no way to retry.
+        with transaction.atomic():
+            transfer = get_object_or_404(
+                StockTransfer.objects.select_for_update(), id=transfer_id
+            )
+
+            if new_status not in valid_transitions.get(transfer.status, []):
+                return JsonResponse({
+                    'success': False,
+                    'error': f'Invalid status transition from {transfer.status} to {new_status}'
+                }, status=400)
+
+            now = timezone.now()
+            user_name = request.user.get_full_name() or request.user.username
+
+            # Move stock first: if it raises, nothing below is saved.
+            if new_status == 'completed' and not transfer.inventory_changes_applied:
+                transfer.apply_inventory_changes()
+
+            transfer.status = new_status
             update_fields = ['status']
             if new_status == 'completed':
-                tr.fulfilled_date = now
-                update_fields.append('fulfilled_date')
-            tr.save(update_fields=update_fields)
+                transfer.completed_by = user_name
+                update_fields.append('completed_by')
+            elif new_status == 'cancelled':
+                reason = data.get('cancellation_reason', comments)
+                if reason:
+                    transfer.note = f"{transfer.note or ''}\n\nCancelled by {user_name}: {reason}".strip()
+                    update_fields.append('note')
+            transfer.save(update_fields=update_fields)
 
-        if new_status == 'completed' and old_status != 'completed':
-            with transaction.atomic():
-                transfer.refresh_from_db()
-                if transfer.status == 'completed':
-                    transfer.apply_inventory_changes()
+            # ── Sync the linked TransferRequest status ──────────────────
+            if transfer.transfer_request:
+                tr = transfer.transfer_request
+                tr.status = new_status  # mirror exactly: in_transit, completed, cancelled
+                tr_fields = ['status']
+                if new_status == 'completed':
+                    tr.fulfilled_date = now
+                    tr_fields.append('fulfilled_date')
+                tr.save(update_fields=tr_fields)
 
         return JsonResponse({
             'success': True,
@@ -270,6 +284,12 @@ def update_transfer_status(request, transfer_id):
             'transfer_request_id': transfer.transfer_request_id,
         })
 
+    except ValidationError as e:
+        # e.g. insufficient batch stock – transaction rolled back, status unchanged
+        return JsonResponse({
+            'success': False,
+            'error': ' '.join(e.messages)
+        }, status=400)
     except Exception as e:
         return JsonResponse({
             'success': False,
@@ -285,59 +305,62 @@ def direct_stock_transfer_create(request):
 
         if stock_form.is_valid() and item_formset.is_valid():
             try:
+                # Everything, including the checks that can reject the
+                # transfer, runs inside one transaction: raising rolls back
+                # the transfer and any lines already saved. (The checks used
+                # to run after the block had committed, leaving a partial
+                # transfer behind an error message.)
                 with transaction.atomic():
                     stock_transfer = stock_form.save(commit=False)
                     stock_transfer.created_by = request.user
                     stock_transfer.transfer_date = timezone.now()
                     stock_transfer.save()
 
-                    items_created = 0
-                    validation_errors = []
-
+                    from app.utils.utils import convert_to_base_units
+                    lines = []
                     for form in item_formset:
-                        if form.is_valid() and form.cleaned_data and not form.cleaned_data.get('DELETE'):
-                            product = form.cleaned_data.get('product')
-                            quantity = form.cleaned_data.get('quantity')
+                        cd = form.cleaned_data if form.is_valid() else None
+                        if not cd or cd.get('DELETE') or not cd.get('product') or not cd.get('quantity'):
+                            continue
+                        product, units = cd['product'], cd.get('units')
+                        # Stock is held in base units: compare in base units
+                        base = int(convert_to_base_units(product, units, cd['quantity'])) if units else cd['quantity']
+                        lines.append((form, product, base))
 
-                            if not product or not quantity:
-                                continue
+                    if not lines:
+                        raise ValidationError('At least one valid item must be added to create a transfer.')
 
-                            transfer_item = form.save(commit=False)
-                            transfer_item.stock_transfer = stock_transfer
-                            
-                            try:
-                                inventory = Inventory.objects.get(product=product, store=stock_transfer.from_store)
-                                available_stock = inventory.quantity_in_stock
-                            except Inventory.DoesNotExist:
-                                available_stock = 0
+                    # Several lines of one product draw on the same stock
+                    wanted = {}
+                    for _, product, base in lines:
+                        wanted[product] = wanted.get(product, 0) + base
+                    validation_errors = []
+                    for product, base in wanted.items():
+                        inventory = Inventory.objects.filter(product=product, store=stock_transfer.from_store).first()
+                        available_stock = inventory.quantity_in_stock if inventory else 0
+                        if base > available_stock:
+                            validation_errors.append(
+                                f'Insufficient stock for {product.name}: '
+                                f'Available: {available_stock}, Requested: {base} (base units)'
+                            )
+                    if validation_errors:
+                        raise ValidationError(validation_errors)
 
-                            if quantity > available_stock:
-                                validation_errors.append(
-                                    f'Insufficient stock for {product.name}: '
-                                    f'Available: {available_stock}, Requested: {quantity}'
-                                )
-                                continue
+                    for form, _, _ in lines:
+                        transfer_item = form.save(commit=False)
+                        transfer_item.stock_transfer = stock_transfer
+                        transfer_item.save()
+                    items_created = len(lines)
 
-                            try:
-                                transfer_item.save()
-                                items_created += 1
-                            except Exception as e:
-                                validation_errors.append(f'Error saving item: {str(e)}')
-            
-                if validation_errors:
-                    raise ValidationError('\n'.join(validation_errors))
-                
-                if items_created == 0:
-                    raise ValidationError('At least one valid item must be added to create a transfer.')
-                
                 messages.success(
                     request, 
-                    f'Direct stock transfer # created successfully with {items_created} item(s).'
+                    f'Direct stock transfer #ST{stock_transfer.id:04d} created successfully with {items_created} item(s).'
                 )
                 return redirect('stock_transfer_list')
                     
             except ValidationError as e:
-                messages.error(request, str(e))
+                for msg in e.messages:
+                    messages.error(request, msg)
             except Exception as e:
                 messages.error(request, f'Error creating transfer: {str(e)}')
                 
@@ -511,18 +534,20 @@ def stock_transfer_update(request, transfer_id):
 @login_required
 def transfer_request_list(request):
     sync_transfer_request_statuses_with_transfers()
-    requests = get_all_transfer_requests()
+    requests = get_all_transfer_requests().select_related(
+        'from_store', 'to_store', 'requested_by', 'department'
+    ).prefetch_related(
+        Prefetch('items', queryset=TransferRequestItem.objects.select_related('product'))
+    )
     departments = Department.objects.filter(is_active=True)
     stores = StoreLocation.objects.filter(is_active=True)
     
+    counts_by_status = dict(
+        TransferRequest.objects.order_by().values_list('status').annotate(n=Count('id'))
+    )
     status_counts = {
-        'pending': requests.filter(status='pending').count(),
-        'approved': requests.filter(status='approved').count(),
-        'in_transit': requests.filter(status='in_transit').count(),
-        'completed': requests.filter(status='completed').count(),
-        'rejected': requests.filter(status='rejected').count(),
-        'cancelled': requests.filter(status='cancelled').count(),
-        'fulfilled': requests.filter(status='fulfilled').count(),
+        status: counts_by_status.get(status, 0)
+        for status in ('pending', 'approved', 'in_transit', 'completed', 'rejected', 'cancelled', 'fulfilled')
     }
 
     status_filter = request.GET.get('status', 'all')
@@ -538,15 +563,18 @@ def transfer_request_list(request):
     except EmptyPage:
         requests = paginator.page(paginator.num_pages)
 
-    request_summaries = []
-    for req in requests:
-        request_summaries.append({
-            'id': req.id,
-            'conversion_summary': req.conversion_factor_summary[:200] + "..." if len(req.conversion_factor_summary) > 200 else req.conversion_factor_summary,
-            'total_base_units': req.total_requested_items,
-            'can_approve': req.can_approve,
-            'conversion_details': req.conversion_factor_details
-        })
+    # Stock levels for every item on this page in one query, so can_approve
+    # doesn't look up Inventory once per item.
+    page_items = [item for req in requests for item in req.items.all()]
+    stock = {
+        (row['product_id'], row['store_id']): row['quantity_in_stock']
+        for row in Inventory.objects.filter(
+            product_id__in={item.product_id for item in page_items},
+            store_id__in={req.from_store_id for req in requests},
+        ).values('product_id', 'store_id', 'quantity_in_stock')
+    }
+    for item in page_items:
+        item._available_stock = stock.get((item.product_id, item.transfer_request.from_store_id), 0)
 
     context = {
         'requests': requests,
@@ -556,7 +584,6 @@ def transfer_request_list(request):
         'current_status': status_filter,
         'form': TransferRequestForm(request=request),
         'formset': TransferRequestItemFormSet(),
-        'request_summaries': request_summaries,
     }
     return render(request, 'transfers/transfer_request_list.html', context)
 
@@ -622,7 +649,7 @@ def create_transfer_request(request):
                 
                 base_qty_needed = convert_to_base_units(product, unit, item['quantity'])
                 
-                cf_log = f"QTY × CF: {item['quantity']} × {product.unit_prices.get(unit=unit).conversion_factor} = {base_qty_needed} base units"
+                cf_log = f"QTY × CF: {item['quantity']} × {ProductUnitPrice.for_unit(product, unit).conversion_factor} = {base_qty_needed} base units"
                 conversion_logs.append({
                     'item': i+1,
                     'product': product.name,
@@ -649,7 +676,7 @@ def create_transfer_request(request):
                     errors.append(
                         f"Item {i+1} ({product.name}):\n"
                         f"  Requested: {item['quantity']} {unit.name}\n"
-                        f"  Conversion: 1 {unit.name} = {product.unit_prices.get(unit=unit).conversion_factor} {base_unit_name}\n"
+                        f"  Conversion: 1 {unit.name} = {ProductUnitPrice.for_unit(product, unit).conversion_factor} {base_unit_name}\n"
                         f"  Base Units Needed: {base_qty_needed} {base_unit_name}\n"
                         f"  Available: {available_stock} {base_unit_name}\n"
                         f"  Shortage: {base_qty_needed - available_stock} {base_unit_name}\n"
@@ -770,7 +797,7 @@ def update_transfer_request(request, request_id):
                 
                 base_qty_needed = convert_to_base_units(product, unit, item['quantity'])
                 
-                cf_log = f"QTY × CF: {item['quantity']} × {product.unit_prices.get(unit=unit).conversion_factor} = {base_qty_needed}"
+                cf_log = f"QTY × CF: {item['quantity']} × {ProductUnitPrice.for_unit(product, unit).conversion_factor} = {base_qty_needed}"
                 conversion_logs.append({
                     'item': i+1,
                     'product': product.name,
@@ -948,7 +975,8 @@ def transfer_request_detail(request, request_id):
 
 @login_required
 def approve_transfer_request(request, request_id):
-    tr = get_object_or_404(TransferRequest, pk=request_id, status='pending')
+    # A request that already has a stock transfer can never be (re)approved
+    tr = get_object_or_404(TransferRequest, pk=request_id, status='pending', stock_transfers__isnull=True)
     
     if request.method == 'POST':
         action_param = request.POST.get('approve')
@@ -1046,7 +1074,7 @@ def create_stock_transfer(request):
                     for item in tr.items.all():
                         items_data.append({
                             'product_id': item.product.id,
-                            'units_id': item.product.unit_prices.get(unit=item.units).id,
+                            'units_id': ProductUnitPrice.for_unit(item.product, item.units).id,
                             'quantity': item.quantity,
                             'notes': item.notes
                         })
@@ -1073,7 +1101,7 @@ def create_stock_transfer(request):
                     
                     base_qty_needed = convert_to_base_units(product, unit, item['quantity'])
                     
-                    cf = product.unit_prices.get(unit=unit).conversion_factor
+                    cf = ProductUnitPrice.for_unit(product, unit).conversion_factor
                     conversion_logs.append(
                         f"{product.name}: {item['quantity']} {unit.name} × {cf} = {base_qty_needed} base units"
                     )
@@ -1124,7 +1152,7 @@ def create_stock_transfer(request):
                         created_by=request.user,
                         status='pending'
                     )
-                    tr.status = st.status
+                    tr.status = request_status_for_transfer(st.status)
                     tr.save(update_fields=['status'])
                 else:
                     st = StockTransfer.objects.create(
@@ -1166,7 +1194,7 @@ def create_stock_transfer(request):
 def get_product_units(request, product_id):
     try:
         product = Product.objects.get(pk=product_id)
-        units = product.unit_prices.select_related('unit').all()
+        units = ProductUnitPrice.one_per_unit(product)  # each unit once (Retail row)
         
         units_data = []
         for u in units:
@@ -1312,7 +1340,7 @@ def transfer_request_json(request, request_id):
                 'product_id': item.product.id,
                 'product_name': item.product.name,
                 'quantity': item.quantity,
-                'units_id': item.product.unit_prices.get(unit=item.units).id,
+                'units_id': ProductUnitPrice.for_unit(item.product, item.units).id,
                 'unit_name': item.units.name,
                 'notes': item.notes,
                 'base_quantity': item.base_quantity,
@@ -1378,10 +1406,7 @@ def create_transfer_from_request(request, request_id):
             
             for request_item in tr.items.all():
                 try:
-                    unit_price = ProductUnitPrice.objects.get(
-                        product=request_item.product,
-                        unit=request_item.units
-                    )
+                    unit_price = ProductUnitPrice.for_unit(request_item.product, request_item.units)
                     conversion_factor = unit_price.conversion_factor
                 except ProductUnitPrice.DoesNotExist:
                     conversion_factor = 1
@@ -1393,7 +1418,7 @@ def create_transfer_from_request(request, request_id):
                     units=request_item.units,
                 )
             
-            tr.status = st.status
+            tr.status = request_status_for_transfer(st.status)
             tr.save(update_fields=['status'])
         
         try:

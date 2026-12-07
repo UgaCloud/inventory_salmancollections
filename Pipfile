@@ -1,13 +1,18 @@
+# requirements.txt is the full dependency list used for deployment.
+# This Pipfile is kept for `pipenv run` (it loads .env) and pins the
+# security-sensitive packages to the same versions.
 [[source]]
 url = "https://pypi.org/simple"
 verify_ssl = true
 name = "pypi"
 
 [packages]
-django = "*"
-pillow = "*"
+django = "==5.2.20"
+pillow = "==13.0.0"
+djangorestframework = "==3.18.3"
+sqlparse = "==0.6.1"
 
 [dev-packages]
 
 [requires]
-python_version = "3.8"
+python_version = "3.11"

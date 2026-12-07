@@ -47,6 +47,7 @@
                                 <th>Date</th>
                                 <th>Amount</th>
                                 <th>Method</th>
+                                <th>Store</th>
                                 <th>Reference</th>
                             </tr>
                         </thead>
@@ -57,7 +58,8 @@
                                 <td>{{ payment.payment_date|date:'Y-m-d H:i' }}</td>
                                 <td>{{ payment.amount|floatformat:0|intcomma }}</td>
                                 <td>{{ payment.payment_method }}</td>
-                                <td>{{ payment.reference }}</td>
+                                <td>{{ payment.store.name|default:"—" }}</td>
+                                <td>{{ payment.reference|default:"—" }}</td>
                             </tr>
                             {% if payment.allocations.exists %}
                             {% comment %} <tr>

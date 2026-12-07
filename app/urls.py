@@ -21,6 +21,7 @@ from app.views.product_autocomplete import product_autocomplete
 from app.views.expense_views import *
 from app.views.finance_views import *
 from app.views.product_views import bulk_add_categories_view, download_category_template_view
+from app.views import compatibility_views as compat_views
 from .views.reports import sales_report_views, inventory_reports
 from app.views import stock_adjustments
 from .views.roles_views import *
@@ -59,6 +60,7 @@ urlpatterns = [
     path('product_details/<int:_product_id>/', product_details_view, name = 'product_details_page'),
     path('add_product_unit_price/', add_product_unit_price_view, name = 'add_product_unit_price_page'),
     path('edit_product_unit_price/<int:pup_id>/', update_product_unit_price_view, name = 'edit_product_unit_price_page'),
+    path('delete_product_unit_price/<int:pup_id>/', delete_product_unit_price_view, name='delete_product_unit_price_page'),
     path('edit_unit_of_measure/<int:unit_id>', edit_unit_of_measure_view, name = 'edit_unit_of_measure_page'),
     path('edit_store/<int:store_id>/', edit_store_view, name = 'edit_store_page'),
     
@@ -82,6 +84,7 @@ urlpatterns = [
     path('purchase_order/create/', create_purchase_order, name='create_purchase_order'),
     path('purchase_order/<int:order_id>/edit/', edit_purchase_order, name='edit_purchase_order'),
     path('purchase_order/<int:order_id>/delete/', delete_purchase_order, name='delete_purchase_order'),
+    path('purchase_order/<int:order_id>/receive/', mark_purchase_order_received, name='mark_purchase_order_received'),
     path('api/purchase-order/<int:order_id>/', get_purchase_order_api, name='purchase_order_api'),
     
     # Purchase Order Items
@@ -224,8 +227,16 @@ urlpatterns = [
 
     # Manual close day (DailyCashSummary) URL
     path('finance/close_day/', close_day_view, name='close_day'),
+    path('finance/daily-cash/', daily_cash_list_view, name='daily_cash_list'),
     path('products/categories/bulk-add/', bulk_add_categories_view, name='bulk_add_categories'),
     path('products/categories/bulk-template/', download_category_template_view, name='download_category_template'),
+    path('products/compatibility/', compat_views.compatibility_list_view, name='compatibility_list'),
+    path('products/compatibility/types/add/', compat_views.compatibility_type_save_view, name='compatibility_type_add'),
+    path('products/compatibility/types/<int:type_id>/edit/', compat_views.compatibility_type_save_view, name='compatibility_type_edit'),
+    path('products/compatibility/types/<int:type_id>/delete/', compat_views.compatibility_type_delete_view, name='compatibility_type_delete'),
+    path('products/compatibility/types/<int:type_id>/values/add/', compat_views.compatibility_values_add_view, name='compatibility_values_add'),
+    path('products/compatibility/values/<int:value_id>/edit/', compat_views.compatibility_value_save_view, name='compatibility_value_edit'),
+    path('products/compatibility/values/<int:value_id>/delete/', compat_views.compatibility_value_delete_view, name='compatibility_value_delete'),
     path('products/bulk-add/', bulk_add_products_view, name='bulk_add_products'),
     path('products/bulk-template/', download_product_template_view, name='download_product_template'),
     # Product Unit Prices bulk upload and template

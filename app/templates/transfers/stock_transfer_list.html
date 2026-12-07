@@ -428,10 +428,10 @@
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
-        <!-- <button type="button" class="btn btn-primary" data-action="createBulkTransfers">
+        <button type="button" class="btn btn-primary" data-action="createBulkTransfers">
           <i data-feather="truck" class="feather-16 me-1"></i>
           Create Selected Transfers
-        </button> -->
+        </button>
       </div>
     </div>
   </div>
@@ -815,7 +815,10 @@ function selectDropdownOption(option, filter, event) {
     const value = option.dataset.value;
     const text = option.textContent;
     const select = document.getElementById('id_' + filter);
-    const selectedText = document.getElementById('selected' + filter.charAt(0).toUpperCase() + filter.slice(1) + 'Text');
+    // Label ids are PascalCase: 'from_store' -> 'selectedFromStoreText',
+    // 'status' -> 'selectedStatusText'
+    const pascalName = filter.split('_').map(part => part.charAt(0).toUpperCase() + part.slice(1)).join('');
+    const selectedText = document.getElementById('selected' + pascalName + 'Text');
     
     if (!select || !selectedText) return;
     
@@ -1020,7 +1023,9 @@ class StockManager {
         this.abortControllers.set(cacheKey, controller);
         
         try {
-            const url = `/api/product/${productId}/stock-info/?store_id=${storeId}&t=${Date.now()}`;
+            // get_product_stock_transfer_info: returns available_stock (base
+            // units), unit_cost, reorder_level and the product's units list
+            const url = `{% url 'get_product_stock_transfer_info' %}?product_id=${encodeURIComponent(productId)}&store_id=${encodeURIComponent(storeId)}&t=${Date.now()}`;
             
             const response = await fetch(url, { 
                 signal: controller.signal,
@@ -1295,21 +1300,51 @@ function cleanupModals() {
     document.body.style.removeProperty('padding-right');
 }
 
+// Resolves once the loading modal is fully hidden. showResultModal waits on it
+// so the two modals never overlap.
+let _loadingHidden = Promise.resolve();
+
+// Wait for a Bootstrap modal event, but never longer than `ms`.
+function _waitForModalEvent(el, eventName, ms = 1000) {
+    return new Promise(resolve => {
+        const timer = setTimeout(resolve, ms);
+        el.addEventListener(eventName, () => { clearTimeout(timer); resolve(); }, { once: true });
+    });
+}
+
 function showLoadingModal() {
     cleanupModals();
     const el = document.getElementById('loadingModal');
-    const modal = new bootstrap.Modal(el, { backdrop: 'static', keyboard: false });
+    const modal = bootstrap.Modal.getOrCreateInstance(el, { backdrop: 'static', keyboard: false });
+    // Bootstrap ignores hide() while the fade-in is still running, so record
+    // when the modal has finished showing and hide only after that.
+    modal._shownPromise = _waitForModalEvent(el, 'shown.bs.modal');
     modal.show();
     return modal;
 }
 
 function hideLoadingModal(modal) {
-    if (!modal) return;
-    try { modal.hide(); } catch(e) {}
-    setTimeout(cleanupModals, 350);
+    if (!modal) return _loadingHidden;
+    const el = document.getElementById('loadingModal');
+    _loadingHidden = (modal._shownPromise || Promise.resolve()).then(() => {
+        const hidden = _waitForModalEvent(el, 'hidden.bs.modal');
+        try { modal.hide(); } catch (e) {}
+        return hidden;
+    }).then(() => {
+        // Fallback in case the hidden event never fired
+        el.classList.remove('show');
+        el.style.display = 'none';
+        el.setAttribute('aria-hidden', 'true');
+        cleanupModals();
+    });
+    return _loadingHidden;
 }
 
 function showResultModal(title, message, isSuccess = true) {
+    _loadingHidden.then(() => _showResultModal(title, message, isSuccess));
+}
+
+function _showResultModal(title, message, isSuccess) {
     cleanupModals();
     const el = document.getElementById('resultModal');
     const modal = new bootstrap.Modal(el, { backdrop: true, keyboard: true });
@@ -1614,22 +1649,28 @@ function createBulkTransfers() {
         method: 'POST',
         headers: {
             'X-CSRFToken': csrftoken,
+            // Ask the view for JSON instead of a redirect
+            'X-Requested-With': 'XMLHttpRequest',
         },
         body: formData
     }).then(async resp => {
         const modal = bootstrap.Modal.getInstance(document.getElementById('approvedRequestsModal'));
         if (modal) modal.hide();
         hideLoadingModal(loadingModal);
-        
+
         try {
             const data = await resp.json();
-            if (data.success) {
+            const failed = (data.errors || []).length;
+            if (data.success && !failed) {
                 showResultModal('Success', `Successfully created ${data.created} transfer(s)`, true);
+            } else if (data.success) {
+                // Partial success: reload on close so the new transfers show
+                showResultModal('Success', `Created ${data.created} transfer(s). ${failed} failed: ${data.error}`, true);
             } else {
                 showResultModal('Error', 'Failed to create bulk transfers: ' + (data.error || 'Unknown error'), false);
             }
         } catch {
-            showResultModal('Success', 'Transfers created successfully!', true);
+            showResultModal('Error', 'Unexpected response from server — please refresh to check whether transfers were created.', false);
         }
     }).catch(err => {
         console.error('Error creating bulk transfers:', err);
@@ -2236,6 +2277,13 @@ function refreshFeatherIcons() {
 .dropdown-search-options {
     max-height: 250px;
     overflow-y: auto;
+}
+
+/* The product/unit search menus are absolutely positioned inside the items
+   table. .table-responsive (overflow:auto) clipped them to the table height,
+   hiding the options, so let them overflow inside the direct transfer modal. */
+#directTransferModal .table-responsive {
+    overflow: visible;
 }
 
 .dropdown-search-option {

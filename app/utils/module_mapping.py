@@ -5,15 +5,26 @@ Maps URL names to module IDs for access control.
 from app.models.human_resource import get_module_name_by_id
 
 # Map URL names to module IDs
-# This determines which module each view belongs to
+# This determines which module each view belongs to. Each URL belongs to
+# exactly ONE module: a dict literal silently keeps only the last value for
+# a repeated key, so pages are listed once, under the module that applies.
+# ModuleAccessMiddleware enforces this map on every request and the sidebar
+# uses it to hide links, so the two always agree. URLs not listed here are
+# open to any logged-in user (read-only lookups, the dashboard, profile).
 MENU_MODULE_MAP = {
-    # Main Menu / Dashboard - Module 1
-    'index_page': 1,
+    # Main Menu / Dashboard - Module 1 (index_page is under 10 below)
     
     # Inventory - Module 2
     'manage_branch_page': 2,
     'all_stores_inventory': 2,
     'add_category_page': 2,
+    'compatibility_list': 2,
+    'compatibility_type_add': 2,
+    'compatibility_type_edit': 2,
+    'compatibility_type_delete': 2,
+    'compatibility_values_add': 2,
+    'compatibility_value_edit': 2,
+    'compatibility_value_delete': 2,
     'edit_category_page': 2,
     'unit_of_measure_page': 2,
     'products_page': 2,
@@ -22,6 +33,17 @@ MENU_MODULE_MAP = {
     'product_details_page': 2,
     'store_page': 2,
     'edit_store_page': 2,
+    'add_inventory_page': 2,
+    'add_product_unit_price_page': 2,
+    'edit_product_unit_price_page': 2,
+    'bulk_add_categories': 2,
+    'bulk_add_products': 2,
+    'bulk_add_product_unit_prices': 2,
+    'delete_category': 2,
+    'delete_product': 2,
+    'edit_branch_page': 2,
+    'delete_branch_page': 2,
+    'edit_unit_of_measure_page': 2,
     
     # Stock - Module 3
     'purchase_order_list': 3,
@@ -47,8 +69,21 @@ MENU_MODULE_MAP = {
     'edit_stock_adjustment': 3,
     'apply_stock_adjustment': 3,
     'delete_stock_adjustment': 3,
-    'supplier_page': 3,
-    'edit_supplier_view': 3,
+    'adjust_stock': 3,
+    'mark_purchase_order_received': 3,
+    'create_purchase_order_item': 3,
+    'edit_purchase_order_item': 3,
+    'delete_purchase_order_item': 3,
+    'update_transfer_request': 3,
+    'update_transfer_status': 3,
+    'start_stock_transfer': 3,
+    'complete_stock_transfer': 3,
+    'create_bulk_transfers': 3,
+    'api_transfer_request_create': 3,
+    'api_transfer_request_approve': 3,
+    'api_stock_transfer_create': 3,
+    'api_stock_transfer_start': 3,
+    'api_stock_transfer_complete': 3,
     
     # Sales - Module 4
     'record_sale': 4,
@@ -56,14 +91,7 @@ MENU_MODULE_MAP = {
     'sales_detail': 4,
     'sales_update_view': 4,
     'sales_delete_view': 4,
-    'customer_list': 4,
-    'customer_create': 4,
-    'customer_detail': 4,
-    'customer_update': 4,
-    'customer_delete': 4,
-    'customer_add_payment': 4,
-    'customer_ledger_list': 4,
-    'customer_ledger_detail': 4,
+    'cancel_sale': 4,
     
     # Staff/HR - Module 5
     'employee_page': 5,
@@ -74,26 +102,8 @@ MENU_MODULE_MAP = {
     'designation_page': 5,
     'edit_designation_page': 5,
     
-    # Finance - Module 6
-    'expense_list': 6,
-    'add_expense_page': 6,
-    'expense_detail_page': 6,
-    'edit_expense_page': 6,
-    'delete_expense_page': 6,
-    'expensecategory_list': 6,
-    'add_expense_category_page': 6,
-    'edit_expense_category_page': 6,
-    'delete_expensecategory_page': 6,
-    'bankaccount_list': 6,
-    'add_bankaccount_page': 6,
-    'edit_bankaccount_page': 6,
-    'delete_bankaccount_view': 6,
-    'banktransaction_list': 6,
-    'add_banktransaction_page': 6,
-    'edit_banktransaction_page': 6,
-    'delete_banktransaction_view': 6,
-    'cashflow_list': 6,
-    'close_day': 6,
+    # Finance - Module 6: no pages of its own; it grants all of 14 (expenses)
+    # and 16 (bank, cash flow) through MODULE_UMBRELLAS below
     
     # User Management - Module 7
     'users_list_page': 7,
@@ -112,6 +122,32 @@ MENU_MODULE_MAP = {
     'export_branch_sales_pdf': 8,
     'export_sales_item_unit_csv': 8,
     'export_sales_item_unit_pdf': 8,
+    'reports_dashboard': 8,
+    'reports_details': 8,
+    'sales_details': 8,
+    'purchase_details': 8,
+    'inventory_details': 8,
+    'transfer_details': 8,
+    'stock_adjustment_details': 8,
+    'financial_details': 8,
+    'productmaster_details': 8,
+    'stocklocation_details': 8,
+    'reorder_details': 8,
+    'productpricing_details': 8,
+    'export_sales_csv': 8,
+    'export_sales_pdf': 8,
+    'export_sales_excel': 8,
+    'export_purchase_csv': 8,
+    'export_purchase_pdf': 8,
+    'export_purchase_excel': 8,
+    'export_inventory_pdf': 8,
+    'export_transfer_pdf': 8,
+    'export_stockadj_pdf': 8,
+    'export_productmaster_pdf': 8,
+    'export_stocklocation_pdf': 8,
+    'export_reorder_pdf': 8,
+    'productmaster_export': 8,
+    'branch_sales_report_api': 8,
     
     # Settings - Module 9
     'settings_page': 9,
@@ -126,6 +162,7 @@ MENU_MODULE_MAP = {
     # Supplier Management - Module 12
     'supplier_page': 12,
     'edit_supplier_view': 12,
+    'edit_supplier_page': 12,
     
     # Customer Management - Module 13
     'customer_list': 13,
@@ -136,6 +173,7 @@ MENU_MODULE_MAP = {
     'customer_add_payment': 13,
     'customer_ledger_list': 13,
     'customer_ledger_detail': 13,
+    'create_customer_ajax': 13,
     
     # Expense Management - Module 14
     'expense_list': 14,
@@ -156,6 +194,8 @@ MENU_MODULE_MAP = {
     'role_delete_page': 15,
     'role_assign_to_user_page': 15,
     'role_unassign_from_user_page': 15,
+    'role_bulk_assign_page': 15,
+    'employee_manage_roles_page': 15,
     
     # Accounting - Module 16
     'bankaccount_list': 16,
@@ -166,8 +206,18 @@ MENU_MODULE_MAP = {
     'add_banktransaction_page': 16,
     'edit_banktransaction_page': 16,
     'delete_banktransaction_view': 16,
+    'delete_bankaccount_page': 16,
+    'delete_banktransaction_page': 16,
     'cashflow_list': 16,
     'close_day': 16,
+    'daily_cash_list': 16,
+}
+
+# A module that also grants other modules' pages. Finance (6) has no pages
+# of its own: it covers everything in the Finance menu, i.e. Expense
+# Management (14) and Accounting (16). Those can still be granted alone.
+MODULE_UMBRELLAS = {
+    6: {14, 16},
 }
 
 def get_module_id_for_url(url_name):
@@ -191,8 +241,9 @@ def user_has_module_access(user, module_id):
         profile = user.profile
         if profile:
             # RBAC 2.0: Use effective_modules (union of all role modules)
-            effective = profile.effective_modules
-            return module_id in effective
+            effective = set(profile.effective_modules)
+            return module_id in effective or any(
+                module_id in MODULE_UMBRELLAS.get(m, ()) for m in effective)
     except AttributeError:
         pass
     

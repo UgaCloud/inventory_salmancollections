@@ -57,6 +57,7 @@ MIDDLEWARE = [
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'app.middleware.SessionTimeoutMiddleware',  # Add session timeout middleware
+    'app.middleware.ModuleAccessMiddleware',  # Enforce role module access per URL
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]

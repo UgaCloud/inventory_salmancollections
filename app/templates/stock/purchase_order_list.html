@@ -1,19 +1,8 @@
 {% extends 'basic/base.html' %}
-{% load static %}
+{% load static humanize %}
 
 {% block content %}
-    <!-- Display Messages at the top -->
-    {% if messages %}
-    <div class="container mt-3">
-        {% for message in messages %}
-        <div class="alert alert-{{ message.tags }} alert-dismissible fade show" role="alert">
-            {{ message }}
-            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-        </div>
-        {% endfor %}
-    </div>
-    {% endif %}
-
+    {# Messages are shown by basic/base.html #}
     <div class="page-header">
         <div class="add-item d-flex">
             <div class="page-title">
@@ -94,6 +83,8 @@
                             <th>Supplier</th>
                             <th>Store</th>
                             <th>Status</th>
+                            <th class="text-end">Total</th>
+                            <th class="text-end">Paid</th>
                             <th>Recorded By</th>
                             <th class="no-sort">Action</th>
                         </tr>
@@ -127,6 +118,13 @@
                                         </span>
                                     {% endif %}
                                 </td>
+                                <td class="text-end" data-order="{{ purchase.total_cost }}">{{ purchase.total_cost|floatformat:0|intcomma }}</td>
+                                <td class="text-end" data-order="{{ purchase.amount_paid }}">
+                                    {% if purchase.amount_paid >= purchase.total_cost and purchase.total_cost %}<span class="text-success">{{ purchase.amount_paid|floatformat:0|intcomma }}</span>
+                                    {% elif purchase.amount_paid %}{{ purchase.amount_paid|floatformat:0|intcomma }}
+                                    {% else %}<span class="text-muted">Not paid</span>{% endif %}
+                                    {% if purchase.payment_method %}<div class="fs-12 text-muted">{{ purchase.payment_method.name }}</div>{% endif %}
+                                </td>
                                 <td class="order-recorded-by">
                                     <div class="d-flex align-items-center">
                                         <a href="javascript:void(0);" class="avatar avatar-sm me-2">
@@ -140,6 +138,14 @@
                                         <a class="me-2 edit-icon p-2" href="{% url 'purchase_order_item_list' purchase.id %}" title="View Items">
                                             <i data-feather="eye" class="feather-eye"></i>
                                         </a>
+                                        {% if purchase.status == 'PENDING' %}
+                                        <form method="post" action="{% url 'mark_purchase_order_received' purchase.id %}" class="d-inline mark-received-form">
+                                            {% csrf_token %}
+                                            <button type="submit" class="me-2 edit-icon p-2 border-0 bg-transparent text-success" title="Mark as Received (adds stock)">
+                                                <i data-feather="check-circle" class="feather-check-circle"></i>
+                                            </button>
+                                        </form>
+                                        {% endif %}
                                         <a class="me-2 edit-icon p-2 edit-order-btn" href="javascript:void(0);" 
                                            data-order-id="{{ purchase.id }}"
                                            data-bs-toggle="modal" 
@@ -156,7 +162,7 @@
                             {% endfor %}
                         {% else %}
                             <tr id="no-data-row">
-                                <td colspan="8" class="text-center py-4">
+                                <td colspan="10" class="text-center py-4">
                                     <div class="empty-state">
                                         <i class="ti ti-package fs-48 text-muted mb-3"></i>
                                         <h5 class="text-muted">No purchase orders found</h5>
@@ -367,6 +373,24 @@
                                             </div>
                                         </div>
                                         
+                                        <!-- Payment to the supplier (cash flow records only what was paid) -->
+                                        <div class="row">
+                                            <div class="col-md-4 mb-3">
+                                                <label for="id_amount_paid" class="form-label">Amount paid (UGX)</label>
+                                                <input type="number" name="amount_paid" id="id_amount_paid" class="form-control" min="0" step="1" value="0">
+                                                <div class="form-text">What was paid to the supplier so far; 0 if nothing yet.</div>
+                                            </div>
+                                            <div class="col-md-4 mb-3">
+                                                <label for="id_payment_method" class="form-label">Paid by</label>
+                                                <select name="payment_method" id="id_payment_method" class="form-select">
+                                                    <option value="">Choose how it was paid</option>
+                                                    {% for method in form.fields.payment_method.queryset %}
+                                                    <option value="{{ method.id }}">{{ method.name }}</option>
+                                                    {% endfor %}
+                                                </select>
+                                            </div>
+                                        </div>
+
                                         <!-- Notes Field -->
                                         <div class="row">
                                             <div class="col-md-12 mb-3">
@@ -1227,6 +1251,8 @@ document.addEventListener('DOMContentLoaded', function() {
                 document.getElementById('id_purchase_date').value = data.order.purchase_date || today;
                 document.getElementById('id_expected_date').value = data.order.expected_date || nextWeekStr;
                 document.getElementById('id_note').value = data.order.note || '';
+                document.getElementById('id_amount_paid').value = Math.round(data.order.amount_paid || 0);
+                document.getElementById('id_payment_method').value = data.order.payment_method_id || '';
                 document.getElementById('id_total_cost').value = data.order.total_cost || 0;
                 
                 // Clear existing items
@@ -1377,6 +1403,8 @@ document.addEventListener('DOMContentLoaded', function() {
         
         document.getElementById('id_note').value = '';
         document.getElementById('id_total_cost').value = '0';
+        document.getElementById('id_amount_paid').value = '0';
+        document.getElementById('id_payment_method').value = '';
         
         // Reset dates
         document.getElementById('id_purchase_date').value = today;

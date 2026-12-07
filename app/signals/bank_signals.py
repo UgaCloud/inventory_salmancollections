@@ -1,20 +1,16 @@
-from django.db import transaction
-from django.db.models.signals import post_save
+from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
-from app.models.finance import BankTransaction, CashFlow
+
+from app.models.finance import BankTransaction
+from app.services import cash_flows
+
 
 @receiver(post_save, sender=BankTransaction)
-def create_cashflow_for_bank_transaction(sender, instance, created, **kwargs):
-    if created and not instance.related_cashflow:
-        with transaction.atomic():
-            # Only create a CashFlow if not already linked
-            cashflow = CashFlow.objects.create(
-                store=instance.store,
-                amount=instance.amount,
-                transaction_type=instance.transaction_type,
-                reference=instance.reference,
-                user=instance.user,
-                note=f"Bank transaction: {instance.note or ''}"
-            )
-            instance.related_cashflow = cashflow
-            instance.save(update_fields=["related_cashflow"])
+def bank_cash_flow(sender, instance, raw=False, **kwargs):
+    if not raw:
+        cash_flows.sync_bank(instance)
+
+
+@receiver(post_delete, sender=BankTransaction)
+def bank_cash_flow_deleted(sender, instance, **kwargs):
+    cash_flows.remove('bank', instance.pk)

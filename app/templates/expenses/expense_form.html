@@ -1,0 +1,32 @@
+{% extends 'basic/base.html' %}
+{% load crispy_forms_tags %}
+
+{% block content %}
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">{% if expense %}Edit Expense{% else %}Add Expense{% endif %}</h4>
+            <h6>{% if expense %}{{ expense.category|default:'Uncategorised' }} &middot; {{ expense.date|date:'Y-m-d' }}{% else %}Record a new expense{% endif %}</h6>
+        </div>
+    </div>
+    <div class="page-btn">
+        <a href="{% url 'expense_list' %}" class="btn btn-secondary">
+            <i class="ti ti-arrow-left me-1"></i>Back to Expenses
+        </a>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-body">
+        <form method="post" enctype="multipart/form-data"
+              action="{% if expense %}{% url 'edit_expense_page' expense.pk %}{% else %}{% url 'add_expense_page' %}{% endif %}">
+            {% csrf_token %}
+            {{ form|crispy }}
+            <div class="d-flex justify-content-end mt-3">
+                <a href="{% url 'expense_list' %}" class="btn btn-secondary me-2">Cancel</a>
+                <button type="submit" class="btn btn-primary">{% if expense %}Save Changes{% else %}Save Expense{% endif %}</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

@@ -1,3 +1,4 @@
+from django.core.exceptions import ValidationError
 from django.shortcuts import redirect, get_object_or_404, render
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -96,6 +97,12 @@ def adjust_stock_view(request):
     try:
         with transaction.atomic():
             adj = form.save(commit=False)
+            # The quantity is entered in the chosen unit: keep it as the UI
+            # quantity so save() converts it to base units (it used to be
+            # applied as base units whatever unit was picked)
+            if adj.unit_id:
+                adj.ui_unit = adj.unit
+                adj.ui_quantity_change = adj.quantity_change
             adj.created_by = request.user
             adj.status = 'pending'
             adj.save()
@@ -105,6 +112,8 @@ def adjust_stock_view(request):
                 messages.success(request, f'Applied adjustment for {adj.product.name}: {adj.quantity_change:+d}.')
             else:
                 messages.warning(request, 'Adjustment saved but not applied.')
+    except ValidationError as e:
+        messages.error(request, ' '.join(e.messages))  # nothing was saved
     except Exception as e:
         messages.error(request, f'Error applying adjustment: {str(e)}')
 

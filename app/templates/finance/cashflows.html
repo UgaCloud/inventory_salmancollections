@@ -7,7 +7,7 @@
         <div class="add-item d-flex">
             <div class="page-title">
                 <h4 class="fw-bold">Cash Flow</h4>
-                <h6>View Your Cashflows</h6>
+                <h6>Money actually received and paid, by payment method</h6>
             </div>
         </div>
         <ul class="table-top-head">
@@ -54,26 +54,58 @@
                         {% endfor %}
                     </select>
                 </div>
-                <div class="col-md-3 mt-2">
+                <div class="col-md-3">
+                    <label class="form-label">Payment Method</label>
+                    <select name="payment_method" class="form-select">
+                        <option value="">All Methods</option>
+                        {% for m in payment_methods %}
+                        <option value="{{ m.id }}" {% if m.id|stringformat:'s' == selected_payment_method %}selected{% endif %}>{{ m.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-3 d-flex gap-2">
                     <button class="btn btn-primary" type="submit">Filter</button>
+                    {% if selected_store or selected_start_date or selected_end_date or selected_transaction_type or selected_payment_method %}
+                    <a href="{% url 'cashflow_list' %}" class="btn btn-outline-secondary">Clear</a>
+                    {% endif %}
                 </div>
             </form>
         </div>
     </div>
     <div class="card">
         <div class="card-body">
-            {% if total_cashflow is not None %}
-            <div class="alert alert-info mb-3">
-                <strong>Total Cash Flow for Selected Period:</strong> {{ total_cashflow|intcomma }}/-
+            <div class="row g-3 mb-3">
+                <div class="col-sm-4">
+                    <div class="border rounded p-3 h-100">
+                        <div class="fs-13 text-muted">Money in</div>
+                        <div class="fs-18 fw-bold text-success">UGX {{ money_in|floatformat:0|intcomma }}</div>
+                    </div>
+                </div>
+                <div class="col-sm-4">
+                    <div class="border rounded p-3 h-100">
+                        <div class="fs-13 text-muted">Money out</div>
+                        <div class="fs-18 fw-bold text-danger">UGX {{ money_out|floatformat:0|intcomma }}</div>
+                    </div>
+                </div>
+                <div class="col-sm-4">
+                    <div class="border rounded p-3 h-100">
+                        <div class="fs-13 text-muted">Net</div>
+                        <div class="fs-18 fw-bold">UGX {{ net|floatformat:0|intcomma }}</div>
+                        {% if by_method %}
+                        <div class="fs-12 text-muted mt-1">
+                            {% for row in by_method %}{{ row.payment_method__name|default:"Method not recorded" }}: {{ row.net|floatformat:0|intcomma }}{% if not forloop.last %} · {% endif %}{% endfor %}
+                        </div>
+                        {% endif %}
+                    </div>
+                </div>
             </div>
-            {% endif %}
             <div class="table-responsive pb-0">
                 <table class="table border mb-2">
                     <thead class="thead-light">
                         <tr>
                             <th>Date</th>
                             <th>Store</th>
-                            <th>Amount</th>
+                            <th class="text-end">Amount (UGX)</th>
                             <th>Type</th>
                             <th>Reference</th>
                             <th>User</th>
@@ -84,14 +116,14 @@
                     <tbody>
                         {% for cashflow in cashflows %}
                         <tr>
-                            <td>{{ cashflow.date }}</td>
-                            <td>{{ cashflow.store }}</td>
-                            <td>{{ cashflow.amount|intcomma }}/-</td>
+                            <td class="text-nowrap" data-order="{{ cashflow.date|date:'Y-m-d' }}">{{ cashflow.date|date:"d M Y" }}</td>
+                            <td>{% if cashflow.store %}{{ cashflow.store.name }}{% else %}<span class="text-muted" title="Customer payment not allocated to any sale">No store</span>{% endif %}</td>
+                            <td class="text-end fw-medium {% if cashflow.amount > 0 %}text-success{% else %}text-danger{% endif %}">{% if cashflow.amount > 0 %}+{% endif %}{{ cashflow.amount|floatformat:0|intcomma }}</td>
                             <td>{{ cashflow.get_transaction_type_display }}</td>
-                            <td>{{ cashflow.reference }}</td>
-                            <td>{{ cashflow.user }}</td>
-                            <td>{{ cashflow.payment_method }}</td>
-                            <td>{{ cashflow.note }}</td>
+                            <td>{{ cashflow.reference|default:"—" }}</td>
+                            <td>{{ cashflow.user|default:"—" }}</td>
+                            <td>{{ cashflow.payment_method.name|default:"—" }}</td>
+                            <td class="text-muted">{{ cashflow.note|default:"" }}</td>
                         </tr>
                         {% empty %}
                         <tr><td colspan="8">No cash flows found.</td></tr>
@@ -99,6 +131,11 @@
                     </tbody>
                 </table>
             </div>
+            <p class="fs-12 text-muted mb-0">
+                Sales count what was paid at the sale; customers' later payments appear when they're made.
+                Purchases count what was paid to the supplier. Cash moved between a till and the bank appears twice (out of Cash, into Bank), so it doesn't change the net.
+                {% if unassigned_count %}{{ unassigned_count }} payment{{ unassigned_count|pluralize }} here {{ unassigned_count|pluralize:"is,are" }} not allocated to any sale, so {{ unassigned_count|pluralize:"it has,they have" }} no store.{% endif %}
+            </p>
         </div>
     </div>
     

@@ -1,0 +1,13 @@
+{% load crispy_forms_tags %}
+{# Product form laid out in two columns so it fits in a modal without scrolling. Used by the add and edit modals on products.html. #}
+{{ f.non_field_errors }}
+<div class="row">
+    <div class="col-md-6">{{ f.name|as_crispy_field }}</div>
+    <div class="col-md-6">{{ f.sku|as_crispy_field }}</div>
+    <div class="col-md-6">{{ f.brand|as_crispy_field }}</div>
+    <div class="col-md-6">{{ f.barcode|as_crispy_field }}</div>
+    <div class="col-md-6">{{ f.category|as_crispy_field }}</div>
+    <div class="col-md-6 d-flex align-items-center">{{ f.is_active|as_crispy_field }}</div>
+    <div class="col-12">{{ f.description|as_crispy_field }}</div>
+    {% if f.compatible_with %}<div class="col-12">{{ f.compatible_with|as_crispy_field }}</div>{% endif %}
+</div>

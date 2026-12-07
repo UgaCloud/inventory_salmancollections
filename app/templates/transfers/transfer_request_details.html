@@ -38,14 +38,6 @@
           </button>
         </li>
         {% endif %}
-        {% if request_obj.status == 'approved' and perms.app.create_stock_transfer %}
-        <li>
-          <a href="{% url 'stock_transfer_create' %}?request={{ request_obj.id }}" class="btn btn-primary">
-            <i data-feather="truck" class="feather-16"></i>
-            Create Transfer
-          </a>
-        </li>
-        {% endif %}
       </ul>
     </div>
 

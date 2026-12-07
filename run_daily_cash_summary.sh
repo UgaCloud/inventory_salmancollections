@@ -1,11 +1,8 @@
 #!/bin/zsh
-# This cron script runs the Django management command to generate daily cash summaries at 23:59 every day.
+# Run by cron at 00:00 every day: writes each store's daily cash summary for
+# the day that just ended (the command summarises yesterday by local date).
 
-# Set the path to the project directory
-cd /Users/abdulhakiim/Me/UGACloud/Projects/inventory
+cd /Users/abdulhakiim/Me/UGACloud/Projects/inventory || exit 1
 
-# Activate the virtual environment if needed
-source ../venv/bin/activate
-
-# Run the management command
-/opt/homebrew/bin/python3 manage.py generate_daily_cash_summaries
+echo "== $(date '+%Y-%m-%d %H:%M:%S')"
+./.venv/bin/python manage.py generate_daily_cash_summaries

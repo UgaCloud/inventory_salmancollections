@@ -1,17 +1,36 @@
 from django.db import models
 from datetime import date, timedelta
 
-from app.constants import CASHFLOW_TYPES, TRANSACTION_TYPES
+from django.utils import timezone
+
+from app.constants import BANK_MONEY_SOURCES, CASHFLOW_SOURCES, CASHFLOW_TYPES, TRANSACTION_TYPES
 
 class CashFlow(models.Model):
-    store = models.ForeignKey('app.StoreLocation', on_delete=models.CASCADE)
-    date = models.DateField(auto_now_add=True)
+    """
+    Money actually received or paid, by any payment method (each entry is
+    tagged with its method). See app/services/cash_flows.py for how each
+    kind of entry is kept in step with its source record.
+    """
+    # Null for a customer payment that isn't allocated to any sale (its
+    # store is unknown)
+    store = models.ForeignKey('app.StoreLocation', on_delete=models.CASCADE, null=True, blank=True)
+    # The day the money moved (the sale / payment / purchase date), not the
+    # day the entry was written
+    date = models.DateField(default=timezone.localdate)
     amount = models.DecimalField(max_digits=12, decimal_places=0)
     transaction_type = models.CharField(max_length=20, choices=CASHFLOW_TYPES)
     reference = models.CharField(max_length=100, blank=True, null=True)
     user = models.CharField(max_length=50)
     note = models.TextField(blank=True, null=True)
     payment_method = models.ForeignKey('app.PaymentMethod', on_delete=models.SET_NULL, null=True, blank=True)
+    # The record this entry was generated from; entries are rewritten when
+    # it changes and deleted with it
+    source = models.CharField(max_length=20, choices=CASHFLOW_SOURCES, blank=True, default='')
+    source_id = models.PositiveIntegerField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['source', 'source_id'])]
+        ordering = ['-date', '-id']
 
     @property
     def is_inflow(self):
@@ -35,7 +54,15 @@ class DailyCashSummary(models.Model):
     closing_balance = models.DecimalField(max_digits=12, decimal_places=0)
     calculated_balance = models.DecimalField(max_digits=12, decimal_places=0)
     note = models.TextField(blank=True, null=True)
-    
+    # Cash only (payment method "Cash"); see app/services/daily_cash.py
+    cash_in = models.DecimalField(max_digits=12, decimal_places=0, default=0)
+    cash_out = models.DecimalField(max_digits=12, decimal_places=0, default=0)
+    # True when an admin counted the till: closing_balance is then the counted
+    # cash. False for automatic summaries: closing_balance = calculated_balance.
+    cash_counted = models.BooleanField(default=False)
+    closed_by = models.CharField(max_length=150, blank=True, default='')
+    closed_at = models.DateTimeField(null=True, blank=True)
+
     class Meta:
         unique_together = ("store", "date")
 
@@ -67,6 +94,10 @@ class BankTransaction(models.Model):
     date = models.DateField(auto_now_add=True)
     amount = models.DecimalField(max_digits=12, decimal_places=0)
     transaction_type = models.CharField(max_length=20, choices=TRANSACTION_TYPES)
+    # Deposits / withdrawals: moved from / to a store's till (cash), or new
+    # money in / money taken out of the business
+    money_source = models.CharField(max_length=10, choices=BANK_MONEY_SOURCES, default='EXTERNAL',
+                                    help_text='Where the money came from (deposit) or went to (withdrawal)')
     reference = models.CharField(max_length=100, blank=True, null=True)
     user = models.CharField(max_length=50)
     note = models.TextField(blank=True, null=True)

@@ -1,8 +1,7 @@
 {% load crispy_forms_tags %}
 {% load static %}
 {% load humanize %}
-{% block content%}
-    <div class="page-btn d-flex gap-2">
+    <div class="page-btn d-flex gap-2 mb-3">
         <a href="#" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#add-unit" >
             <i class="ti ti-circle-plus me-1"></i>Add Unit
         </a>
@@ -35,16 +34,11 @@
         <table class="table" id="unit-prices-table">
             <thead class="thead-light">
                 <tr>
-                    <th class="no-sort">
-                        <label class="checkboxs">
-                            <input type="checkbox" id="select-all">
-                            <span class="checkmarks"></span>
-                        </label>
-                    </th>
-                    <th>#</th>
                     <th>Unit</th>
-                    <th>Price</th>
-                    <th>Conversion Factor</th>
+                    <th>Price Level</th>
+                    <th class="text-end">Price</th>
+                    <th class="text-end">Conversion Factor</th>
+                    <th class="text-end">Per {{ base_unit.name|default:"base unit" }}</th>
                     <th class="no-sort">Actions</th>
                 </tr>
             </thead>
@@ -52,28 +46,22 @@
                 {% for unit_price in unit_prices %}
                 <tr>
                     <td>
-                        <label class="checkboxs">
-                            <input type="checkbox" value="{{ unit_price.id }}">
-                            <span class="checkmarks"></span>
-                        </label>
+                        {{ unit_price.unit.name }}
+                        {% if unit_price.is_base %}<span class="badge bg-dark ms-1">Base unit</span>{% endif %}
                     </td>
-                    <td>{{ forloop.counter }}</td>
-                    <td>
-                        <div class="d-flex align-items-center">
-                            <a href="javascript:void(0);">{{ unit_price.unit.name }}</a>
-                        </div>												
-                    </td>							
-                    <td>UGX {{ unit_price.price|intcomma }}</td>
-                    <td>{{ unit_price.conversion_factor }}</td>
+                    <td><span class="badge {% if unit_price.price_level == 'WHOLESALE' %}bg-info{% else %}bg-secondary{% endif %}">{{ unit_price.get_price_level_display }}</span></td>
+                    <td class="text-end" data-order="{{ unit_price.price }}">UGX {{ unit_price.price|floatformat:0|intcomma }}</td>
+                    <td class="text-end">{{ unit_price.conversion_factor|floatformat:"-2" }}</td>
+                    <td class="text-end" data-order="{{ unit_price.base_unit_price|default:0 }}">{% if unit_price.base_unit_price is not None %}UGX {{ unit_price.base_unit_price|floatformat:0|intcomma }}{% else %}—{% endif %}</td>
                     <td class="action-table-data">
                         <div class="edit-delete-action">
                             <a class="me-2 edit-icon p-2" href="javascript:void(0);" 
-                               onclick="editUnit({{ unit_price.id }}, '{{ unit_price.unit.id }}', {{ unit_price.price }}, {{ unit_price.conversion_factor }})" 
+                               onclick="editUnit({{ unit_price.id }}, '{{ unit_price.unit.id }}', {{ unit_price.price }}, {{ unit_price.conversion_factor }}, '{{ unit_price.price_level }}')" 
                                title="Edit Unit">
                                 <i data-feather="edit" class="feather-edit"></i>
                             </a>
                             <a class="p-2 delete-btn" href="javascript:void(0);" 
-                               onclick="deleteUnit({{ unit_price.id }}, '{{ unit_price.unit.name }}')" 
+                               onclick="deleteUnit({{ unit_price.id }}, '{{ unit_price.unit.name|escapejs }}')" 
                                title="Delete Unit">
                                 <i data-feather="trash-2" class="feather-trash-2"></i>
                             </a>
@@ -84,10 +72,8 @@
             </tbody>
         </table>
     </div>
+    <p class="fs-12 text-muted mb-0">The base unit (conversion factor 1) is what stock is counted in. "Per {{ base_unit.name|default:"base unit" }}" lets you compare units and price levels.</p>
     {% endif %}
-{% endblock %}
-
-<!-- Rest of your modals remain the same -->
 <!-- Add Unit Modal -->
 <div class="modal fade" id="add-unit">
     <div class="modal-dialog modal-dialog-centered modal-lg">
@@ -164,6 +150,15 @@
                                         <small class="form-text text-muted">How many base units this unit contains</small>
                                     </div>
                                 </div>
+                                <div class="col-lg-6">
+                                    <div class="form-group">
+                                        <label class="form-label">Price Level <span class="text-danger">*</span></label>
+                                        <select id="edit-price-level" name="price_level" class="form-control" required>
+                                            <option value="RETAIL">Retail</option>
+                                            <option value="WHOLESALE">Wholesale</option>
+                                        </select>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                         <div class="modal-footer">
@@ -217,7 +212,7 @@
                     <div class="modal-header">
                         <div class="page-title">
                             <h4>Bulk Upload Product Unit Prices (CSV)</h4>
-                            <small class="text-muted d-block">Columns: product_sku|sku|product, unit, conversion_factor, price</small>
+                            <small class="text-muted d-block">Columns: product_sku (optional here), unit, conversion_factor, price, price_level (Retail or Wholesale)</small>
                         </div>
                         <button type="button" class="close" data-bs-dismiss="modal" aria-label="Close">
                             <span aria-hidden="true">&times;</span>
@@ -226,12 +221,18 @@
                     <div class="modal-body">
                         <form method="post" action="{% url 'bulk_add_product_unit_prices' %}" enctype="multipart/form-data">
                             {% csrf_token %}
+                            <input type="hidden" name="product" value="{{ product.id }}">
                             <div class="mb-3">
                                 <label for="csv-file" class="form-label">CSV file</label>
                                 <input class="form-control" type="file" id="csv-file" name="csv_file" accept=".csv" required>
                             </div>
+                            <ul class="fs-13 text-muted ps-3 mb-2">
+                                <li>Rows without a product are added to <strong>{{ product.name }}</strong>.</li>
+                                <li>One row per unit and price level; a blank level means Retail.</li>
+                                <li>Existing prices are updated. If any row has a problem, nothing is imported.</li>
+                            </ul>
                             <div class="mb-2">
-                                <a href="{% url 'download_product_unit_price_template' %}" class="btn btn-sm btn-link">Download example template</a>
+                                <a href="{% url 'download_product_unit_price_template' %}" class="btn btn-sm btn-link px-0">Download example template</a>
                             </div>
                             <div class="modal-footer">
                                 <button type="button" class="btn me-2 btn-secondary" data-bs-dismiss="modal">Cancel</button>
@@ -250,7 +251,7 @@
 let deleteUnitId = null;
 
 // Edit unit function
-function editUnit(unitId, unitIdValue, price, conversionFactor) {
+function editUnit(unitId, unitIdValue, price, conversionFactor, priceLevel) {
     // Set form action URL
     document.getElementById('edit-unit-form').action = `/edit_product_unit_price/${unitId}/`;
     
@@ -259,6 +260,7 @@ function editUnit(unitId, unitIdValue, price, conversionFactor) {
     document.getElementById('edit-unit-name').value = unitIdValue;
     document.getElementById('edit-price').value = price;
     document.getElementById('edit-conversion-factor').value = conversionFactor;
+    document.getElementById('edit-price-level').value = priceLevel || 'RETAIL';
     
     // Show modal
     const editModal = new bootstrap.Modal(document.getElementById('edit-unit'));
@@ -317,22 +319,12 @@ document.addEventListener('DOMContentLoaded', function() {
                 "emptyTable": "No unit prices found",
                 "zeroRecords": "No matching unit prices found"
             },
+            "order": [],
             "columnDefs": [
                 { "orderable": false, "targets": "no-sort" }
             ]
         });
         
-        // Select all functionality
-        const selectAllCheckbox = document.getElementById('select-all');
-        const unitCheckboxes = document.querySelectorAll('#unit-prices-table tbody input[type="checkbox"]');
-        
-        if (selectAllCheckbox) {
-            selectAllCheckbox.addEventListener('change', function() {
-                unitCheckboxes.forEach(checkbox => {
-                    checkbox.checked = this.checked;
-                });
-            });
-        }
     }
     
     // Form submission handling with loading states

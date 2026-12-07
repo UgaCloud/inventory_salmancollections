@@ -22,7 +22,7 @@ def customer_detail_view(request, pk):
     payments = customer.payments.order_by('-payment_date')
 
     form = CustomerForm(instance=customer)
-    payment_form = PaymentForm(initial={'customer': customer})
+    payment_form = PaymentForm(initial={'customer': customer, 'store': _default_payment_store(customer)})
     
     context = {
         'customer': customer,
@@ -83,14 +83,59 @@ def customer_ledger_list_view(request):
 
 @login_required
 def customer_ledger_detail_view(request, ledger_id):
-    ledger_entry = get_object_or_404(CustomerLedger, pk=ledger_id)
+    import re
+    from django.db.models import Q, Sum
+    from app.models.customers import Payment
+    from app.models.transactions import Sales
+
+    ledger_entry = get_object_or_404(CustomerLedger.objects.select_related('customer'), pk=ledger_id)
+    customer = ledger_entry.customer
+
+    # Ledger descriptions carry the receipt/reference: "Sale (Receipt: X)",
+    # "Payment received (Ref: X)", "Sale cancelled (Receipt: X)", ...
+    match = re.search(r'\((?:Receipt|Ref): ([^)]+)\)', ledger_entry.description or '')
+    reference = match.group(1).strip() if match else None
+    if reference == 'None':
+        reference = None
+
+    sale = Sales.objects.filter(customer=customer, receipt_no=reference).first() if reference else None
+
+    payment = None
+    if ledger_entry.transaction_type == 'PAYMENT':
+        payments = Payment.objects.filter(customer=customer, amount=ledger_entry.credit)
+        payments = payments.filter(reference=reference) if reference else payments.filter(
+            Q(reference__isnull=True) | Q(reference=''))
+        payment = (payments.filter(payment_date__date=ledger_entry.date.date()).first()
+                   or payments.first())
+
+    # Customer balance right after this entry (entries in date order)
+    upto = customer.ledger_entries.filter(
+        Q(date__lt=ledger_entry.date) | Q(date=ledger_entry.date, pk__lte=ledger_entry.pk))
+    totals = upto.aggregate(debit=Sum('debit'), credit=Sum('credit'))
+    balance_after = (totals['debit'] or 0) - (totals['credit'] or 0)
 
     context = {
         'ledger_entry': ledger_entry,
-        'customer': ledger_entry.customer,
+        'customer': customer,
+        'sale': sale,
+        'payment': payment,
+        'allocations': payment.allocations.select_related('sale') if payment else [],
+        'balance_after': balance_after,
     }
-    
+
     return render(request, 'customers/customer_ledger_detail.html', context)
+
+def _default_payment_store(customer):
+    """Where the payment goes first: the store of the oldest unpaid sale (or the only store)."""
+    from app.models.products import StoreLocation
+    from app.models.transactions import Sales
+    oldest = (Sales.objects.filter(customer=customer, is_cancelled=False).exclude(balance=0)
+              .order_by('sale_date', 'id').first())
+    if oldest:
+        return oldest.store_id
+    stores = list(StoreLocation.objects.values_list('id', flat=True)[:2])
+    return stores[0] if len(stores) == 1 else None
+
 
 @login_required
 def record_customer_payment_view(request, pk):
@@ -109,10 +154,13 @@ def record_customer_payment_view(request, pk):
                 payment_method=payment_method,
                 reference=reference,
                 note=note,
+                store=form.cleaned_data['store'],
             )
             messages.success(request, 'Payment recorded and allocated to outstanding receipts.')
         else:
-            messages.error(request, 'Please correct the errors below.')
+            errors = '; '.join(f"{form.fields[f].label if f in form.fields else ''} {' '.join(e)}".strip()
+                               for f, e in form.errors.items())
+            messages.error(request, f'Payment not recorded: {errors}')
         return redirect('customer_detail', pk=customer.pk)
 
 @login_required

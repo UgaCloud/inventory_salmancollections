@@ -95,17 +95,18 @@
                             </thead>
                             <tbody id="formset-body">
                                 {% for form in formset.forms %}
-                                <tr class="formset-row" id="row-{{ forloop.counter0 }}">
+                                <tr class="formset-row" id="row-{{ forloop.counter0 }}"{% if form.instance.pk %} data-held-base="{{ form.instance.base_quantity }}"{% endif %}>
                                     <td style="vertical-align: middle;">
                                         <select name="items-{{ forloop.counter0 }}-product" class="form-control select2 product-select" id="id_items-{{ forloop.counter0 }}-product" style="width: 100%;">
                                             <option value="">Select Product</option>
                                             {% for product in products %}
-                                            <option value="{{ product.id }}" {% if form.product.value|stringformat:"s" == product.id|stringformat:"s" %}selected{% endif %}>
+                                            <option value="{{ product.id }}" data-fits="{% for v in product.fits %}{{ v.name }}{% if not forloop.last %}, {% endif %}{% endfor %}" {% if form.product.value|stringformat:"s" == product.id|stringformat:"s" %}selected{% endif %}>
                                                 {{ product.name }} ({{ product.sku }})
                                             </option>
                                             {% endfor %}
                                         </select>
                                         {{ form.id }}
+                                        <input type="hidden" name="items-{{ forloop.counter0 }}-price_level" class="price-level-input" id="id_items-{{ forloop.counter0 }}-price_level" value="{{ form.price_level.value|default:'RETAIL' }}">
                                     </td>
                                     <td style="vertical-align: middle;">
                                         <select name="items-{{ forloop.counter0 }}-unit" class="form-control select2 unit-select" id="id_items-{{ forloop.counter0 }}-unit" style="width: 100%;">
@@ -475,6 +476,31 @@
     </style>
 
     <script>
+        // Product dropdown: search the name / SKU and what the product fits
+        // (Inventory > Compatibility), e.g. typing "Boxer" finds Boxer parts
+        const productSearchOptions = {
+            matcher: function (params, data) {
+                const term = (params.term || '').trim().toLowerCase();
+                if (!term) return data;
+                const fits = data.element ? (data.element.getAttribute('data-fits') || '') : '';
+                const haystack = (data.text + ' ' + fits).toLowerCase();
+                return term.split(/\s+/).every(word => haystack.includes(word)) ? data : null;
+            },
+            templateResult: function (data) {
+                const fits = data.element ? data.element.getAttribute('data-fits') : '';
+                if (!fits) return data.text;
+                const wrap = document.createElement('div');
+                const name = document.createElement('div');
+                name.textContent = data.text;
+                const sub = document.createElement('div');
+                sub.className = 'fs-12 text-muted';
+                sub.textContent = 'Fits: ' + fits;
+                wrap.appendChild(name);
+                wrap.appendChild(sub);
+                return $(wrap);
+            }
+        };
+
         // CSRF token helper
         function getCookie(name) {
             let cookieValue = null;
@@ -538,24 +564,37 @@
         }
 
         // Validate quantity against available stock for a row
+        // Conversion factor of the unit selected in a row (e.g. Carton = 10).
+        // Stock is always in base units, so quantities must be multiplied by it.
+        function getSelectedConversionFactor(row) {
+            const unitSelect = row.querySelector('.unit-select');
+            if (!unitSelect || unitSelect.selectedIndex < 0) return 1;
+            const option = unitSelect.options[unitSelect.selectedIndex];
+            const cf = option ? parseFloat(option.dataset.cf) : NaN;
+            return cf > 0 ? cf : 1;
+        }
+
         function validateQuantity(row) {
             const quantityInput = row.querySelector('.quantity-input');
             const originalStockInput = row.querySelector('.original-stock-input');
             const errorMessage = row.querySelector('.stock-error-message');
-            
+
             if (!quantityInput || !originalStockInput || !errorMessage) return true;
-            
+
             const originalStock = parseFloat(originalStockInput.value) || 0;
             const quantity = parseFloat(quantityInput.value) || 0;
-            
+            const cf = getSelectedConversionFactor(row);
+
             // Clear previous error
             errorMessage.style.display = 'none';
             errorMessage.textContent = '';
             quantityInput.classList.remove('stock-error-input');
-            
-            // Check if quantity exceeds available stock
-            if (quantity > originalStock) {
-                const errorText = `Cannot exceed available stock of ${formatNumber(originalStock)}`;
+
+            // Check if quantity (in base units) exceeds available stock
+            if (quantity * cf > originalStock) {
+                const errorText = cf > 1
+                    ? `Cannot exceed available stock of ${formatNumber(originalStock)} base units (max ${formatNumber(Math.floor(originalStock / cf))} of this unit)`
+                    : `Cannot exceed available stock of ${formatNumber(originalStock)}`;
                 errorMessage.textContent = errorText;
                 errorMessage.style.display = 'block';
                 quantityInput.classList.add('stock-error-input');
@@ -589,11 +628,12 @@
                 if (productSelect && productSelect.value && quantityInput && originalStockInput) {
                     const originalStock = parseFloat(originalStockInput.value) || 0;
                     const quantity = parseFloat(quantityInput.value) || 0;
+                    const baseQuantity = quantity * getSelectedConversionFactor(row);
                     const productName = productSelect.options[productSelect.selectedIndex].text;
-                    
-                    if (quantity > originalStock) {
+
+                    if (baseQuantity > originalStock) {
                         isValid = false;
-                        const errorMessage = `"${productName}" quantity (${quantity}) exceeds available stock (${formatNumber(originalStock)})`;
+                        const errorMessage = `"${productName}" quantity (${formatNumber(baseQuantity)} base units) exceeds available stock (${formatNumber(originalStock)})`;
                         validationErrors.push({
                             row: row,
                             message: errorMessage,
@@ -682,7 +722,8 @@
             
             const originalStockNum = parseFloat(originalStock) || 0;
             const quantity = parseFloat(quantityInput.value) || 0;
-            const remainingStock = Math.max(0, originalStockNum - quantity);
+            // Stock is in base units: convert the entered quantity first
+            const remainingStock = Math.max(0, originalStockNum - quantity * getSelectedConversionFactor(row));
             
             // Store original stock in hidden input for validation
             originalStockInput.value = originalStockNum;
@@ -856,7 +897,17 @@
             
             const productId = productSelect.value;
             const storeId = storeSelect.value;
-            
+
+            // On the edit page, existing lines are loaded by triggering this
+            // handler with initialLoad=true. Those lines must keep their saved
+            // unit and sale price instead of being reset to the first unit.
+            const isInitialLoad = !!(event.params && event.params.initialLoad);
+            const savedUnitId = isInitialLoad && unitSelect ? unitSelect.value : '';
+            const savedSalePrice = isInitialLoad && salePriceInput ? salePriceInput.value : '';
+            // Base units this saved line already holds (it is added back so the
+            // line is not flagged as exceeding stock it already owns).
+            const heldBase = isInitialLoad ? (parseFloat(row.dataset.heldBase) || 0) : 0;
+
             if (!productId || !storeId) {
                 // Clear fields
                 if (availableStockSpan) {
@@ -898,16 +949,19 @@
                     return;
                 }
                 
+                // Stock this row may use (base units), incl. what it already holds
+                const rowStock = (parseFloat(stockInfo.available_stock) || 0) + heldBase;
+
                 // Store original stock for this product in this row
-                productStockMap.set(row, stockInfo.available_stock);
-                
+                productStockMap.set(row, rowStock);
+
                 // 1. Store original stock in hidden input
                 if (originalStockInput) {
-                    originalStockInput.value = stockInfo.available_stock;
+                    originalStockInput.value = rowStock;
                 }
-                
+
                 // 2. Update Available Stock (initial display without deduction)
-                updateAvailableStock(row, stockInfo.available_stock);
+                updateAvailableStock(row, rowStock);
                 
                 // 3. Populate Unit Dropdown
                 if (unitSelect && stockInfo.unit_prices && stockInfo.unit_prices.length > 0) {
@@ -916,14 +970,36 @@
                     stockInfo.unit_prices.forEach(unitPrice => {
                         const option = document.createElement('option');
                         option.value = unitPrice.unit_id;
-                        option.textContent = unitPrice.unit_name;
+                        option.textContent = unitPrice.label || unitPrice.unit_name;
                         option.dataset.price = unitPrice.price;
+                        option.dataset.level = unitPrice.price_level || 'RETAIL';
+                        option.dataset.cf = unitPrice.conversion_factor;
                         unitSelect.appendChild(option);
                     });
                     
-                    // 4. Auto-select First Unit
-                    if (stockInfo.unit_prices.length > 0) {
-                        unitSelect.value = stockInfo.unit_prices[0].unit_id;
+                    // A unit can have a Retail and a Wholesale price: reselect the saved level
+                    const levelInput = row.querySelector('.price-level-input');
+                    const savedLevel = levelInput ? levelInput.value : 'RETAIL';
+                    const sameUnit = savedUnitId
+                        ? stockInfo.unit_prices.filter(up => String(up.unit_id) === String(savedUnitId))
+                        : [];
+                    const savedUnit = sameUnit.find(up => up.price_level === savedLevel) || sameUnit[0] || null;
+
+                    if (savedUnit) {
+                        // 4a. Existing line: keep its saved unit, level and sale price
+                        unitSelect.selectedIndex = stockInfo.unit_prices.indexOf(savedUnit) + 1;  // +1: "Select Unit"
+                        if (levelInput) levelInput.value = savedUnit.price_level || 'RETAIL';
+                        if (unitPriceSpan) {
+                            unitPriceSpan.textContent = formatNumber(savedUnit.price);
+                        }
+                        if (salePriceInput && savedSalePrice !== '') {
+                            salePriceInput.value = savedSalePrice;
+                        }
+                    } else if (stockInfo.unit_prices.length > 0) {
+                        // 4. Auto-select First Unit
+                        unitSelect.selectedIndex = 1;
+                        const firstLevelInput = row.querySelector('.price-level-input');
+                        if (firstLevelInput) firstLevelInput.value = stockInfo.unit_prices[0].price_level || 'RETAIL';
                         
                         // 5. Update Unit Price Display
                         if (unitPriceSpan) {
@@ -946,11 +1022,12 @@
                 if (quantityInput && (!quantityInput.value || parseFloat(quantityInput.value) === 0)) {
                     quantityInput.value = '1';
                     // Update stock display with quantity deducted
-                    updateAvailableStock(row, stockInfo.available_stock);
+                    updateAvailableStock(row, rowStock);
                 }
                 
-                // 8. Validate quantity
-                validateQuantity(row);
+                // 8. Recompute remaining stock with the selected unit's
+                //    conversion factor (also validates the quantity)
+                updateAvailableStock(row, rowStock);
                 
                 // 9. Update calculations
                 updateRowSubtotal(row);
@@ -971,6 +1048,9 @@
             const salePriceInput = row.querySelector('.price-input');
             const unitPriceSpan = row.querySelector('.unit-price');
             
+            const levelInput = row.querySelector('.price-level-input');
+            if (levelInput) levelInput.value = (selectedOption && selectedOption.dataset.level) || 'RETAIL';
+
             if (selectedOption && selectedOption.dataset.price) {
                 const unitPrice = parseFloat(selectedOption.dataset.price);
                 
@@ -983,10 +1063,16 @@
                 if (salePriceInput) {
                     salePriceInput.value = unitPrice;
                 }
-                
+
                 // Update calculations
                 updateRowSubtotal(row);
                 updateGrandTotal();
+            }
+
+            // A different unit changes how much base stock this line uses
+            const originalStockInput = row.querySelector('.original-stock-input');
+            if (originalStockInput && originalStockInput.value) {
+                updateAvailableStock(row, parseFloat(originalStockInput.value));
             }
         }
 
@@ -1061,10 +1147,11 @@
                     <select name="items-${index}-product" class="form-control select2 product-select" id="id_items-${index}-product" style="width: 100%;">
                         <option value="">Select Product</option>
                         {% for product in products %}
-                        <option value="{{ product.id }}">{{ product.name }} ({{ product.sku }})</option>
+                        <option value="{{ product.id }}" data-fits="{% for v in product.fits %}{{ v.name|force_escape|escapejs }}{% if not forloop.last %}, {% endif %}{% endfor %}">{{ product.name|force_escape|escapejs }} ({{ product.sku|force_escape|escapejs }})</option>
                         {% endfor %}
                     </select>
                     <input type="hidden" name="items-${index}-id" id="id_items-${index}-id">
+                    <input type="hidden" name="items-${index}-price_level" class="price-level-input" id="id_items-${index}-price_level" value="RETAIL">
                 </td>
                 <td style="vertical-align: middle;">
                     <select name="items-${index}-unit" class="form-control select2 unit-select" id="id_items-${index}-unit" style="width: 100%;">
@@ -1264,10 +1351,10 @@
                     if (lastRow && window.jQuery && jQuery().select2) {
                         const selects = lastRow.querySelectorAll('.select2');
                         selects.forEach(select => {
-                            $(select).select2({ 
+                            $(select).select2(Object.assign({ 
                                 width: '100%',
                                 placeholder: select.classList.contains('product-select') ? 'Select product' : 'Select unit'
-                            });
+                            }, select.classList.contains('product-select') ? productSearchOptions : {}));
                         });
                     }
                     
@@ -1281,14 +1368,15 @@
                 });
             }
             
+            // (productSearchOptions is defined at the top of this script)
             // Initialize select2 for existing selects
             if (window.jQuery && jQuery().select2) {
-                $('.select2').select2({ 
+                $('.select2').not('.product-select').select2({ 
                     width: '100%',
-                    placeholder: function() {
-                        return $(this).hasClass('product-select') ? 'Select product' : 'Select unit';
-                    }
+                    placeholder: 'Select unit'
                 });
+                $('.product-select').select2(Object.assign({ width: '100%', placeholder: 'Select product' },
+                                                           productSearchOptions));
             }
             
             // Initialize payment field listeners
@@ -1361,9 +1449,10 @@
                 // Load initial stock data for existing products
                 $('.product-select').each(function() {
                     if (this.value) {
-                        // Trigger the product select handler to load stock
+                        // Trigger the product select handler to load stock,
+                        // keeping the line's saved unit and price
                         setTimeout(() => {
-                            $(this).trigger('select2:select');
+                            $(this).trigger({ type: 'select2:select', params: { initialLoad: true } });
                         }, 300);
                     }
                 });

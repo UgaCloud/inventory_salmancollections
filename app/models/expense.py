@@ -1,4 +1,5 @@
 from django.db import models
+from django.utils import timezone
 
 class ExpenseCategory(models.Model):
     name = models.CharField(max_length=100, unique=True)
@@ -11,7 +12,8 @@ class Expense(models.Model):
     store = models.ForeignKey('app.StoreLocation', on_delete=models.CASCADE, related_name='expenses')
     category = models.ForeignKey(ExpenseCategory, on_delete=models.SET_NULL, null=True, blank=True, related_name='expenses')
     amount = models.DecimalField(max_digits=12, decimal_places=2)
-    date = models.DateField(auto_now_add=True)
+    # The day the money was spent (defaults to today; can be backdated)
+    date = models.DateField(default=timezone.localdate)
     description = models.TextField(blank=True)
     reference = models.CharField(max_length=100, blank=True, null=True)
     user = models.CharField(max_length=50)

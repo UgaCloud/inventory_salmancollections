@@ -72,7 +72,7 @@ def record_sale_and_payment(receipt_no, store, customer, total_amount, amount_pa
 
         return sale
 
-def allocate_bulk_payment_to_sales(customer, payment_amount, payment_method, reference='', note=''):
+def allocate_bulk_payment_to_sales(customer, payment_amount, payment_method, reference='', note='', store=None):
     """
     Allocates a payment to the customer's oldest outstanding sales (receipts),
     updates balances/statuses, creates Payment, ledger entry, and PaymentAllocation records.
@@ -109,6 +109,7 @@ def allocate_bulk_payment_to_sales(customer, payment_amount, payment_method, ref
                     payment_method=payment_method,
                     reference=reference,
                     note=note,
+                    store=store,
                 )
             # Save allocation
             PaymentAllocation.objects.create(payment=payment, sale=sale, amount=to_pay)
@@ -121,6 +122,7 @@ def allocate_bulk_payment_to_sales(customer, payment_amount, payment_method, ref
                 payment_method=payment_method,
                 reference=reference,
                 note=note,
+                store=store,
             )
         # Signal will automatically create ledger entry - NO MANUAL CREATION
         

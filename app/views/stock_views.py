@@ -1,3 +1,4 @@
+from django.core.exceptions import ValidationError
 # app/views/stock_transfer_views.py - COMPLETE FIXED VERSION
 from django.shortcuts import render, get_object_or_404, redirect
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
@@ -18,6 +19,7 @@ from app.forms.transaction_forms import *
 from app.models.products import Product, UnitOfMeasure, Inventory, ProductUnitPrice
 from app.selectors.transaction_selectors import *
 from app.utils.utils import convert_to_base_units, convert_from_base_units
+from app.views.transfer_views import request_status_for_transfer
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +122,7 @@ def get_product_stock_transfer_info(request):
             
             # Get ALL units available for this product with conversion factors
             units_data = []
-            for unit_price in product.unit_prices.all():
+            for unit_price in ProductUnitPrice.one_per_unit(product):  # each unit once (Retail row)
                 units_data.append({
                     'id': unit_price.unit.id,
                     'name': unit_price.unit.name,
@@ -447,19 +449,18 @@ def create_bulk_transfers(request):
                     )
                     
                     for request_item in transfer_request.items.all():
-                        # Use base_quantity from the transfer request item
+                        # UI quantity + unit; StockTransferItem.save() derives
+                        # base_quantity (and original_quantity) from them.
                         StockTransferItem.objects.create(
                             stock_transfer=stock_transfer,
                             product=request_item.product,
-                            quantity=request_item.base_quantity,  # Store as base quantity
+                            quantity=request_item.quantity,
                             units=request_item.units,
-                            original_quantity=request_item.quantity,  # Store original for display
-                            base_quantity=request_item.base_quantity,  # Explicitly store base quantity
-                            transfer_request_item=request_item
                         )
-                    
-                    transfer_request.status = 'fulfilled'
-                    transfer_request.save()
+
+                    # Transfer is pending dispatch: request stays 'approved'
+                    transfer_request.status = request_status_for_transfer(stock_transfer.status)
+                    transfer_request.save(update_fields=['status'])
                     created_count += 1
                     
             except TransferRequest.DoesNotExist:
@@ -467,13 +468,18 @@ def create_bulk_transfers(request):
             except Exception as e:
                 errors.append(f"Error creating transfer from request #{request_id}: {str(e)}")
         
+        if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.content_type == 'application/json':
+            return JsonResponse({
+                'success': created_count > 0,
+                'created': created_count,
+                'errors': errors,
+                'error': ' | '.join(errors[:5]) if errors else '',
+            }, status=200)
+
         if created_count > 0:
             messages.success(request, f'Successfully created {created_count} stock transfer(s).')
         if errors:
             messages.warning(request, f'Some transfers failed: {" | ".join(errors[:5])}')
-        
-        if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.content_type == 'application/json':
-            return JsonResponse({'success': True, 'created': created_count, 'errors': errors}, status=200)
 
         return redirect('stock_transfer_list')
     
@@ -526,10 +532,7 @@ def direct_stock_transfer_create(request):
                             
                             # Get conversion factor for this product-unit combination
                             try:
-                                product_unit = ProductUnitPrice.objects.get(
-                                    product=product,
-                                    unit=unit
-                                )
+                                product_unit = ProductUnitPrice.for_unit(product, unit)
                                 conversion_factor = Decimal(product_unit.conversion_factor)
                             except ProductUnitPrice.DoesNotExist:
                                 # No conversion factor defined, assume it's base unit
@@ -822,7 +825,8 @@ def update_transfer_request(request, request_id):
 def pending_transfer_requests_for_approval(request):
     """Show pending transfer requests for approval"""
     pending_requests = TransferRequest.objects.filter(status='pending').order_by('-request_date')
-    return render(request, 'stock/pending_transfer_requests.html', {'pending_requests': pending_requests})
+    # Template lives in transfers/ and iterates `requests`
+    return render(request, 'transfers/pending_transfer_requests.html', {'requests': pending_requests})
 
 # Purchase Order Functions
 @login_required
@@ -895,23 +899,18 @@ def create_purchase_order(request):
                     order.total_cost = 0.00
                     order.save()
                     
-                    # Calculate total from items
-                    total_cost = 0
-                    
                     # Save formset items
                     instances = formset.save(commit=False)
                     for instance in instances:
                         instance.order = order
                         instance.save()
-                        total_cost += instance.quantity * instance.unit_cost
-                    
-                    # Update order total cost
-                    order.total_cost = total_cost
-                    order.save(update_fields=['total_cost'])
                     
                     # Delete any marked items
                     for obj in formset.deleted_objects:
                         obj.delete()
+                    
+                    # Total = sum of quantity x cost per chosen unit over ALL lines
+                    order.update_total_cost()
                     
                     messages.success(request, f'Purchase order #{order.id} created successfully.')
                     return redirect('purchase_order_item_list', order_id=order.id)
@@ -960,6 +959,8 @@ def get_purchase_order_api(request, order_id):
             'recorded_by': order.recorded_by,
             'note': order.note,
             'total_cost': float(order.total_cost) if order.total_cost else 0,
+            'amount_paid': float(order.amount_paid or 0),
+            'payment_method_id': order.payment_method_id,
         }
         
         # Prepare items data
@@ -970,7 +971,7 @@ def get_purchase_order_api(request, order_id):
             if item.product:
                 try:
                     # Get all units available for this product through unit_prices
-                    for unit_price in item.product.unit_prices.select_related('unit').all():
+                    for unit_price in ProductUnitPrice.one_per_unit(item.product):  # each unit once (Retail row)
                         product_units.append({
                             'unit_id': unit_price.unit.id,
                             'unit_name': unit_price.unit.name,
@@ -1061,27 +1062,28 @@ def edit_purchase_order(request, order_id):
                     order = form.save(commit=False)
                     order.save()  # Save without update_fields
                     
-                    # Calculate total from items
-                    total_cost = 0
-                    
                     # Save formset items
                     instances = formset.save(commit=False)
                     for instance in instances:
                         instance.order = order
                         instance.save()
-                        total_cost += instance.quantity * instance.unit_cost
                     
                     # Handle deleted items
                     for obj in formset.deleted_objects:
                         obj.delete()
                     
-                    # Update order total cost and save the entire model
-                    order.total_cost = total_cost
-                    order.save()  # Save without update_fields
+                    # formset.save() only returns changed lines, so total
+                    # over ALL of the order's lines
+                    order.update_total_cost()
+
+                    # RECEIVED adds the order's stock (once); PENDING removes it
+                    order.apply_stock_status()
                     
                     messages.success(request, f'Purchase order #{order.id} updated successfully.')
                     return redirect('purchase_order_item_list', order_id=order.id)
                     
+            except ValidationError as e:
+                messages.error(request, ' '.join(e.messages))
             except Exception as e:
                 messages.error(request, f'Error updating purchase order: {str(e)}')
                 import traceback
@@ -1137,10 +1139,41 @@ def delete_purchase_order(request, order_id):
     """Delete a purchase order"""
     order = get_object_or_404(PurchaseOrder, id=order_id)
     if request.method == 'POST':
-        order.delete()
+        if order.stock_received:
+            used = order.consumed_lines()
+            if used:
+                messages.error(request, "Can't delete this purchase order: stock from "
+                               + ", ".join(item.product.name for item in used)
+                               + " has already been sold or transferred.")
+                return redirect('purchase_order_list')
+        with transaction.atomic():
+            order.delete()  # received stock is taken back out per line (pre_delete)
         messages.success(request, 'Purchase order deleted successfully.')
         return redirect('purchase_order_list')
     return render(request, 'purchase_order_confirm_delete.html', {'order': order})
+
+@login_required
+def mark_purchase_order_received(request, order_id):
+    """One-click: set a Pending order to RECEIVED, which adds its stock."""
+    order = get_object_or_404(PurchaseOrder, id=order_id)
+    if request.method != 'POST':
+        return redirect('purchase_order_list')
+    if order.status == 'RECEIVED':
+        messages.info(request, f'Purchase order #{order.id} is already received.')
+    elif not order.items.exists():
+        messages.error(request, f'Purchase order #{order.id} has no items to receive.')
+    else:
+        already_in_stock = order.stock_received  # orders from before item 13
+        with transaction.atomic():
+            order.status = 'RECEIVED'
+            order.save(update_fields=['status'])
+            order.apply_stock_status()
+        if already_in_stock:
+            messages.success(request, f'Purchase order #{order.id} marked as received '
+                                      f'(its stock was already in inventory).')
+        else:
+            messages.success(request, f'Purchase order #{order.id} marked as received; its stock has been added.')
+    return redirect(request.POST.get('next') or 'purchase_order_list')
 
 @login_required
 def purchase_order_item_list(request, order_id):
@@ -1168,10 +1201,7 @@ def create_purchase_order_item(request, order_id):
             # Handle conversion factor if needed (purchase orders might need it too)
             try:
                 # Get conversion factor for this product-unit combination
-                product_unit = ProductUnitPrice.objects.get(
-                    product=item.product,
-                    unit=item.unit
-                )
+                product_unit = ProductUnitPrice.for_unit(item.product, item.unit)
                 # Note: PurchaseOrderItem doesn't have base_quantity field yet
                 # You might want to add it similar to TransferRequestItem
             except ProductUnitPrice.DoesNotExist:
@@ -1356,7 +1386,11 @@ def apply_stock_adjustment(request, adjustment_id):
     """Apply a stock adjustment"""
     adjustment = get_object_or_404(StockAdjustment, id=adjustment_id)
     if request.method == 'POST':
-        applied = adjustment.apply(applied_by=getattr(request.user, 'username', None))
+        try:
+            applied = adjustment.apply(applied_by=getattr(request.user, 'username', None))
+        except ValidationError as e:
+            messages.error(request, ' '.join(e.messages))
+            return redirect('stock_adjustment_detail', adjustment_id=adjustment.id)
         if applied:
             messages.success(request, 'Stock adjustment applied successfully.')
         else:

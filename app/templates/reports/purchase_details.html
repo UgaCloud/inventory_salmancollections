@@ -1442,18 +1442,15 @@ function refreshReport() {
 }
 
 function exportReport(format) {
-    try {
-        var table = $('#purchaseTable').DataTable();
-        if (format === 'csv') {
-            table.button('.buttons-csv').trigger();
-        } else if (format === 'excel') {
-            table.button('.buttons-excel').trigger();
-        } else if (format === 'pdf') {
-            table.button('.buttons-pdf').trigger();
-        }
-    } catch (e) {
-        console.log('Export error:', e);
-        alert('Unable to export. Please try again.');
+    // Full purchase report from the server, with the filters currently applied
+    // on this page (the table's own export buttons never initialise here)
+    var urls = {
+        csv: "{% url 'export_purchase_csv' %}",
+        excel: "{% url 'export_purchase_excel' %}",
+        pdf: "{% url 'export_purchase_pdf' %}"
+    };
+    if (urls[format]) {
+        window.location.href = urls[format] + window.location.search;
     }
 }
 

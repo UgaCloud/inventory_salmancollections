@@ -79,6 +79,7 @@ def app_menu(request):
                 {'label': 'Category', 'url_name': 'add_category_page'},
                 {'label': 'Units', 'url_name': 'unit_of_measure_page'},
                 {'label': 'Products', 'url_name': 'products_page'},
+                {'label': 'Compatibility', 'url_name': 'compatibility_list'},
             ],
         },
         {
@@ -125,6 +126,7 @@ def app_menu(request):
                 {'label': 'Bank Accounts', 'url_name': 'bankaccount_list'},
                 {'label': 'Bank Transactions', 'url_name': 'banktransaction_list'},
                 {'label': 'Cash Flow', 'url_name': 'cashflow_list'},
+                {'label': 'Daily Cash', 'url_name': 'daily_cash_list', 'admin_only': True},
             ],
         },
         {
@@ -187,6 +189,11 @@ def app_menu(request):
 
         if item.get('auth_required', True) and not user.is_authenticated:
             return False
+
+        # Same rule as the page itself (closing the day is for admins only)
+        if item.get('admin_only'):
+            from app.services.daily_cash import is_admin_user
+            return is_admin_user(user)
 
         url_name = item.get('url_name')
         if url_name:

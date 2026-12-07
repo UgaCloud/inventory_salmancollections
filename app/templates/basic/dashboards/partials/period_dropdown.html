@@ -1,0 +1,13 @@
+<div class="dropdown">
+  <a href="javascript:void(0);" class="dropdown-toggle btn btn-sm btn-white"
+     data-bs-toggle="dropdown" aria-expanded="false">
+    <i class="ti ti-calendar me-1"></i><span data-period-label>{% for period in admin_card_periods %}{% if period.key == selected %}{{ period.label }}{% endif %}{% endfor %}</span>
+  </a>
+  <ul class="dropdown-menu p-3">
+    {% for period in admin_card_periods %}
+    <li>
+      <a href="javascript:void(0);" class="dropdown-item" data-period="{{ period.key }}">{{ period.label }}</a>
+    </li>
+    {% endfor %}
+  </ul>
+</div>

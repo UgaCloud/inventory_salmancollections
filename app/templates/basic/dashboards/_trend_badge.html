@@ -1,0 +1,6 @@
+{% comment %}Month-to-date change badge. value: % change or None; good: "up" or "down" (which direction is good news); period: tooltip text.{% endcomment %}
+{% if value is not None %}
+<span class="badge {% if value >= 0 and good == 'up' or value < 0 and good == 'down' %}badge-soft-success{% else %}badge-soft-danger{% endif %}"
+  title="This month so far vs the same days last month ({{ period }})"
+  ><i class="ti {% if value >= 0 %}ti-arrow-up{% else %}ti-arrow-down{% endif %} me-1"></i>{% if value > 0 %}+{% endif %}{{ value }}%</span>
+{% endif %}
