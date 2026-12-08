@@ -27,6 +27,11 @@ class OrganizationSetting(SingletonModel):
     organization_logo = models.ImageField(upload_to="logo", height_field=None, width_field=None, max_length=None)
     app_name = models.CharField(max_length=20, default="Inventory")
     currency = models.CharField(max_length=50, choices=CURRENCY_CHOICES, default='UGX')
+    # Feature switches: each client turns on only what its business uses
+    enable_blends = models.BooleanField(
+        default=False, verbose_name='Sell blends',
+        help_text='Sell several products mixed into one bottle at a fixed price '
+                  '(e.g. perfume blends). Adds Add Blend to Record Sale and a Blends menu.')
     
 class Branch(models.Model):
 

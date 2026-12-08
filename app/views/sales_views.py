@@ -16,6 +16,7 @@ from app.models.products import *
 from app.models.customers import *
 from django.core.exceptions import ValidationError
 from app.utils.utils import convert_to_base_units
+from app.services import blends as blend_service
 
 @login_required
 def sales_list_view(request):
@@ -68,35 +69,59 @@ def sale_products():
     return Product.objects.filter(is_active=True).prefetch_related(prefetch()).order_by('name')
 
 
+def sale_page_context(form, formset, sale=None, blends_json=''):
+    """Context for the Record/Edit Sale page (sales/record_sales.html)."""
+    context = {
+        'form': form,
+        'formset': formset,
+        'products': sale_products(),
+        'units': UnitOfMeasure.objects.all().order_by('name'),
+    }
+    if sale is not None:
+        context['sale'] = sale
+        if sale.pk:
+            # Shown read-only with a Remove box even if blends were switched off since
+            context['existing_blends'] = blend_service.sale_blends(sale)
+    if blend_service.blends_enabled():
+        context['blend_setup'] = blend_service.blend_setup()
+        context['blends_json'] = blends_json or ''
+    return context
+
+
+def show_messages(request, errors):
+    for error in errors:
+        messages.error(request, error)
+
+
 @login_required
 def record_sales_view(request):
     if request.method == 'POST':
         form = SalesForm(request.POST)
         formset = SalesItemFormSet(request.POST, queryset=SalesItem.objects.none())
+        blends_json = request.POST.get('blends', '')
+        blend_specs, blend_errors = blend_service.build_blends(blends_json)
 
         # values come as strings → cast to int
         total_amount = int(float(request.POST.get('total_amount', 0)))
         amount_paid = int(float(request.POST.get('amount_paid', 0)))
         amount_received = int(float(request.POST.get('amount_received', 0)))
         
-        if form.is_valid() and formset.is_valid():
+        if form.is_valid() and formset.is_valid() and not blend_errors:
             sale_data = form.save(commit=False)
 
-            # Money comes from the lines, not the browser's total_amount
-            total_amount = formset_lines_total(formset)
+            # Money comes from the lines (and the blends' fixed prices), not
+            # the browser's total_amount
+            total_amount = formset_lines_total(formset) + blend_service.blends_total(blend_specs)
             amount_paid = min(max(amount_paid, 0), total_amount)
             balance = total_amount - amount_paid
 
-            # ---- stock validation (base units) ----
-            has_stock_errors = not validate_sale_lines_stock(request, formset, sale_data.store)
+            # ---- stock validation (base units, lines and blends together) ----
+            has_stock_errors = not validate_sale_lines_stock(
+                request, formset, sale_data.store, extra=blend_service.stock_needed(blend_specs))
 
             if has_stock_errors:
-                return render(request, 'sales/record_sales.html', {
-                    'form': form,
-                    'formset': formset,
-                    'products': sale_products(),
-                    'units': UnitOfMeasure.objects.all().order_by('name'),
-                })
+                return render(request, 'sales/record_sales.html',
+                              sale_page_context(form, formset, blends_json=blends_json))
 
             try:
                 with transaction.atomic():
@@ -121,6 +146,8 @@ def record_sales_view(request):
                     for item in sale_items:
                         item.order = sale
                         item.save()
+                    for spec in blend_specs:
+                        blend_service.save_blend(sale, spec)
 
                     # Recompute from the saved lines (caps overpayment as change)
                     sale.apply_payment(amount_paid, amount_received)
@@ -140,12 +167,8 @@ def record_sales_view(request):
 
             except Exception as e:
                 messages.error(request, f"Failed to save sale: {e}")
-                return render(request, 'sales/record_sales.html', {
-                    'form': form,
-                    'formset': formset,
-                    'products': sale_products(),
-                    'units': UnitOfMeasure.objects.all().order_by('name'),
-                })
+                return render(request, 'sales/record_sales.html',
+                              sale_page_context(form, formset, blends_json=blends_json))
 
             messages.success(
                 request,
@@ -166,17 +189,13 @@ def record_sales_view(request):
                         request,
                         f"Item {item_form.prefix} - {field}: {error}"
                     )
+        show_messages(request, blend_errors)
+        return render(request, 'sales/record_sales.html',
+                      sale_page_context(form, formset, blends_json=blends_json))
 
-    else:
-        form = SalesForm()
-        formset = SalesItemFormSet(queryset=SalesItem.objects.none())
-
-    return render(request, 'sales/record_sales.html', {
-        'form': form,
-        'formset': formset,
-        'products': sale_products(),
-        'units': UnitOfMeasure.objects.all().order_by('name'),
-    })
+    form = SalesForm()
+    formset = SalesItemFormSet(queryset=SalesItem.objects.none())
+    return render(request, 'sales/record_sales.html', sale_page_context(form, formset))
 
 
 # def update_inventory_after_sale(sale, sale_items):
@@ -263,7 +282,11 @@ def sales_detail_view(request, pk):
     
     context = {
         'sale': sale,
-        'items': items,
+        'items': items,  # every line, ingredients included (stock returns)
+        # The receipt: normal lines and blend bottles, ingredients nested
+        'receipt_items': (items.filter(blend_parent__isnull=True).order_by('id')
+                          .select_related('product', 'unit')
+                          .prefetch_related('blend_ingredients__product', 'blend_ingredients__unit')),
         'stock_movements': stock_movements,
     }
     return render(request, 'sales/sales_detail.html', context)
@@ -277,10 +300,18 @@ def sales_update_view(request, pk):
     if sale.is_cancelled:
         messages.error(request, f"Cannot update cancelled sale #{sale.receipt_no}.")
         return redirect('sales_list')
+
+    # The formset edits normal lines only; a blend is kept, removed (whole)
+    # or added, never edited in place
+    lines = blend_service.normal_lines(sale)
     
     if request.method == 'POST':
         form = SalesForm(request.POST, instance=sale)
-        formset = SalesItemFormSet(request.POST, instance=sale, queryset=get_sales_items_for_sale(sale))
+        formset = SalesItemFormSet(request.POST, instance=sale, queryset=lines)
+        blends_json = request.POST.get('blends', '')
+        blend_specs, blend_errors = blend_service.build_blends(blends_json)
+        existing_blend_ids = set(blend_service.sale_blends(sale).values_list('pk', flat=True))
+        remove_blend_ids = {int(x) for x in request.POST.getlist('remove_blend') if x.isdigit()} & existing_blend_ids
         
         amount_paid = int(float(request.POST.get('amount_paid', 0) or 0))
         amount_received = request.POST.get('amount_received')
@@ -288,7 +319,7 @@ def sales_update_view(request, pk):
         old_customer_id = sale.customer_id
         old_receipt_no = sale.receipt_no
         
-        if form.is_valid() and formset.is_valid():
+        if form.is_valid() and formset.is_valid() and not blend_errors:
             sale = form.save(commit=False)
             # A blank receipt_no would make save() generate a new number and
             # orphan the sale's Payment/ledger/cash-flow rows
@@ -296,21 +327,15 @@ def sales_update_view(request, pk):
                 sale.receipt_no = old_receipt_no
 
             # Validate stock availability for updates (base units, adding back
-            # what this sale already holds)
-            has_stock_errors = not validate_sale_lines_stock(request, formset, sale.store, sale_pk=sale.pk)
+            # what this sale's editable lines and removed blends already hold)
+            has_stock_errors = not validate_sale_lines_stock(
+                request, formset, sale.store, sale_pk=sale.pk,
+                extra=blend_service.stock_needed(blend_specs),
+                kept_blend_ids=existing_blend_ids - remove_blend_ids)
 
             if has_stock_errors:
-                # Re-render form with stock errors
-                products = sale_products()
-                units = UnitOfMeasure.objects.all().order_by('name')
-                context = {
-                    'form': form,
-                    'formset': formset,
-                    'sale': sale,
-                    'products': products,
-                    'units': units,
-                }
-                return render(request, 'sales/record_sales.html', context)
+                return render(request, 'sales/record_sales.html',
+                              sale_page_context(form, formset, sale=sale, blends_json=blends_json))
             
             try:
                 with transaction.atomic():
@@ -340,6 +365,13 @@ def sales_update_view(request, pk):
                     for obj in formset.deleted_objects:
                         obj.delete()
 
+                    # Removed blends: deleting the bottle line deletes its
+                    # ingredients too; the delete signal returns their stock
+                    for bottle_line in SalesItem.objects.filter(pk__in=remove_blend_ids):
+                        bottle_line.delete()
+                    for spec in blend_specs:
+                        blend_service.save_blend(sale, spec)
+
                     # Totals from the saved lines; then bring Payment, ledger
                     # and cash flow in line with the edited sale
                     sale.apply_payment(amount_paid, amount_received)
@@ -351,45 +383,31 @@ def sales_update_view(request, pk):
                     
             except Exception as e:
                 messages.error(request, f"Failed to update sale: {e}")
-                return render(request, 'sales/record_sales.html', {
-                    'form': form,
-                    'formset': formset,
-                    'sale': sale,
-                    'products': sale_products(),
-                    'units': UnitOfMeasure.objects.all().order_by('name'),
-                })
+                return render(request, 'sales/record_sales.html',
+                              sale_page_context(form, formset, sale=sale, blends_json=blends_json))
             
             messages.success(request, f'Sale #{sale.receipt_no} updated successfully. Status: {sale.get_status_display()}')
             return redirect('sales_list')
-        else:
-            # Display form errors
-            for field, errors in form.errors.items():
-                for error in errors:
-                    messages.error(request, f"{field}: {error}")
 
-            for item_form in formset:
-                for field, errors in item_form.errors.items():
-                    for error in errors:
-                        messages.error(
-                            request,
-                            f"Item {item_form.prefix} - {field}: {error}"
-                        )
-    else:
-        form = SalesForm(instance=sale)
-        formset = SalesItemFormSet(instance=sale, queryset=get_sales_items_for_sale(sale))
-    
-    # Get products and units for the template
-    products = sale_products()
-    units = UnitOfMeasure.objects.all().order_by('name')
-    
-    context = {
-        'form': form,
-        'formset': formset,
-        'sale': sale,
-        'products': products,
-        'units': units,
-    }
-    return render(request, 'sales/record_sales.html', context)
+        # Display form errors
+        for field, errors in form.errors.items():
+            for error in errors:
+                messages.error(request, f"{field}: {error}")
+
+        for item_form in formset:
+            for field, errors in item_form.errors.items():
+                for error in errors:
+                    messages.error(
+                        request,
+                        f"Item {item_form.prefix} - {field}: {error}"
+                    )
+        show_messages(request, blend_errors)
+        return render(request, 'sales/record_sales.html',
+                      sale_page_context(form, formset, sale=sale, blends_json=blends_json))
+
+    form = SalesForm(instance=sale)
+    formset = SalesItemFormSet(instance=sale, queryset=lines)
+    return render(request, 'sales/record_sales.html', sale_page_context(form, formset, sale=sale))
 
 
 
@@ -452,7 +470,7 @@ def cancel_sale_view(request, pk):
     return redirect('sales_detail', pk=pk)
 
 
-def validate_sale_lines_stock(request, formset, store, sale_pk=None):
+def validate_sale_lines_stock(request, formset, store, sale_pk=None, extra=None, kept_blend_ids=()):
     """
     Check every sale line against available stock, comparing in BASE UNITS
     (e.g. 2 Cartons x CF 10 = 20 Pieces), never the raw UI quantity.
@@ -460,6 +478,10 @@ def validate_sale_lines_stock(request, formset, store, sale_pk=None):
     - Lines for the same product are summed before checking.
     - When editing (sale_pk given), stock already held by the sale's saved
       lines is added back, but only if the sale stays in the same store.
+
+    - extra: product_id -> base units also needed (new blends).
+    - kept_blend_ids: blends of the sale that stay as they are; what they
+      hold is neither requested nor added back.
 
     Adds an error message for each problem and returns True if all lines fit.
     """
@@ -486,12 +508,18 @@ def validate_sale_lines_stock(request, formset, store, sale_pk=None):
         requested[product.id] = requested.get(product.id, 0) + base_qty
         products[product.id] = product
 
+    for product_id, base_qty in (extra or {}).items():
+        requested[product_id] = requested.get(product_id, 0) + base_qty
+        if product_id not in products:
+            products[product_id] = Product.objects.get(pk=product_id)
+
     held = {}
     if sale_pk:
         original_store_id = Sales.objects.filter(pk=sale_pk).values_list('store_id', flat=True).first()
         if original_store_id == store.id:
             for row in (SalesItem.objects
                         .filter(order_id=sale_pk, is_cancelled=False)
+                        .exclude(Q(pk__in=kept_blend_ids) | Q(blend_parent_id__in=kept_blend_ids))
                         .values('product_id')
                         .annotate(total=Sum('base_quantity'))):
                 held[row['product_id']] = row['total'] or 0

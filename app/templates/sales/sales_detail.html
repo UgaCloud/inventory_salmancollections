@@ -139,10 +139,22 @@
                             </tr>
                         </thead>
                         <tbody id="formset-body">
-                            {% for item in items %}
+                            {% for item in receipt_items %}
                             <tr class="formset-row">
                                 <td>{{ forloop.counter }}</td>
-                                <td>{{ item.product}}</td>
+                                <td>
+                                    {% if item.is_blend %}
+                                    <span class="badge bg-primary me-1">Blend</span><strong>{{ item.blend_name }}</strong>{% if item.price_level == 'WHOLESALE' %} <span class="badge bg-info">Wholesale</span>{% endif %}
+                                    <small class="text-muted d-block">{{ item.product.name }}</small>
+                                    <ul class="list-unstyled small mb-0 mt-1 ps-3 blend-ingredients">
+                                        {% for ing in item.blend_ingredients.all %}
+                                        <li>{{ ing.quantity }} {{ ing.unit }} {{ ing.product.name }}</li>
+                                        {% endfor %}
+                                    </ul>
+                                    {% else %}
+                                    {{ item.product}}
+                                    {% endif %}
+                                </td>
                                 <td>{{ item.quantity}} {{ item.unit}}(s)</td>
                                 <td>
                                     {{item.sale_price|intcomma}}/-

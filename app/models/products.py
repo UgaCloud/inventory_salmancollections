@@ -72,7 +72,26 @@ class Product(models.Model):
     compatible_with = models.ManyToManyField(CompatibilityValue, blank=True, related_name='products',
                                              verbose_name='Fits / compatible with')
     is_active = models.BooleanField(default=True)
+    # Set only on a blend bottle: how much it holds, counted in the base unit
+    # of the products blended into it (6 = a 6 ml bottle), and the fixed
+    # price of a full blend in it. The bottle's own unit price is for
+    # selling it empty.
+    blend_capacity = models.PositiveIntegerField(
+        null=True, blank=True, verbose_name='Blend capacity',
+        help_text='Only for an empty blend bottle: how much it holds (e.g. 6 for 6 ml). '
+                  'Leave empty for normal products.')
+    blend_price = models.PositiveIntegerField(
+        null=True, blank=True, verbose_name='Blend price (Retail)',
+        help_text='Only for a blend bottle: the price of a full blend in this bottle. '
+                  'Its unit price is for selling the bottle empty.')
+    blend_wholesale_price = models.PositiveIntegerField(
+        null=True, blank=True, verbose_name='Blend price (Wholesale)',
+        help_text='Optional: the price of a full blend in this bottle for wholesale customers.')
     created_at = models.DateTimeField(auto_now_add=True)
+
+    @property
+    def is_blend_bottle(self):
+        return bool(self.blend_capacity)
 
     def __str__(self):
         return f"{self.name} ({self.brand})"

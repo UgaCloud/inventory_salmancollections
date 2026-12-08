@@ -515,6 +515,9 @@ document.addEventListener('DOMContentLoaded', function () {
         set('description', product.description);
         set('barcode', product.barcode);
         set('category', product.category_id);
+        set('blend_capacity', product.blend_capacity);
+        set('blend_price', product.blend_price);
+        set('blend_wholesale_price', product.blend_wholesale_price);
         const active = form.querySelector('#edit_is_active');
         if (active) active.checked = !!product.is_active;
         // What it fits: select this product's values (otherwise saving would clear them)

@@ -2173,3 +2173,285 @@ class CompatibilityTests(TestCase):
         r = self.client.get(reverse('product_details_page', args=[self.shoe.pk]))
         self.assertEqual(r.context['fits_groups'][0][0], 'Vehicle')
         self.assertContains(r, 'Bajaj Boxer')
+
+
+class BlendTests(TestCase):
+    """Blends: several products mixed into one bottle at the bottle's fixed price."""
+
+    def setUp(self):
+        from app.models.finance import PaymentMethod
+        from app.models.organization import OrganizationSetting
+        self.user = User.objects.create_superuser('blend', 'b@example.com', 'pw')
+        self.client.force_login(self.user)
+        org = OrganizationSetting.load()
+        org.enable_blends = True
+        org.save()
+        self.ml = UnitOfMeasure.objects.create(name='ml', abbreviation='ml')
+        self.piece = UnitOfMeasure.objects.create(name='Piece', abbreviation='pc')
+        self.store = StoreLocation.objects.create(name='Shop')
+        self.cash = PaymentMethod.objects.create(name='Cash')
+        self.dior = self.make_product('Dior Sauvage', self.ml, 1000, stock=500, cost=800)
+        self.ck = self.make_product('CK One', self.ml, 600, stock=500, cost=400)
+        # Sold empty at 1,500; a full 6 ml blend in it sells at 25,000
+        self.bottle = self.make_product('6 ml Blend Bottle', self.piece, 1500, stock=10, cost=500,
+                                        capacity=6, blend_price=25000)
+        Product.objects.filter(pk=self.bottle.pk).update(blend_wholesale_price=20000)
+        self.bottle.refresh_from_db()
+
+    def make_product(self, name, unit, price, stock, cost, capacity=None, blend_price=None):
+        p = Product.objects.create(name=name, blend_capacity=capacity, blend_price=blend_price)
+        ProductUnitPrice.objects.create(product=p, unit=unit, conversion_factor=1, price=price)
+        Inventory.objects.create(product=p, store=self.store, quantity_in_stock=stock)
+        InventoryBatch.objects.create(product=p, store=self.store, quantity=stock,
+                                      remaining_quantity=stock, unit_cost=cost)
+        return p
+
+    def stock(self, product):
+        return Inventory.objects.get(product=product, store=self.store).quantity_in_stock
+
+    def blend(self, *mix, bottle=None, recipe=None):
+        return {'recipe': recipe, 'bottle': (bottle or self.bottle).pk,
+                'ingredients': [{'product': p.pk, 'quantity': q} for p, q in mix]}
+
+    def post_data(self, blends, lines=(), total=0, existing=0):
+        data = {
+            'store': self.store.pk, 'amount_paid': total, 'balance': 0, 'amount_received': total,
+            'change': 0, 'total_amount': total, 'payment_method': self.cash.pk,
+            'items-TOTAL_FORMS': len(lines), 'items-INITIAL_FORMS': existing,
+            'items-MIN_NUM_FORMS': 0, 'items-MAX_NUM_FORMS': 1000,
+            'blends': json.dumps(blends),
+        }
+        for i, line in enumerate(lines):
+            for k, v in line.items():
+                data[f'items-{i}-{k}'] = v
+        return data
+
+    def record(self, blends, lines=(), total=25000):
+        return self.client.post(reverse('record_sale'), self.post_data(blends, lines, total))
+
+    def errors(self, response):
+        return ' '.join(str(m) for m in response.context['messages']) if response.context else ''
+
+    def test_blend_takes_each_amount_and_the_bottle_at_the_fixed_price(self):
+        r = self.record([self.blend((self.dior, 4), (self.ck, 2))], total=1)  # browser total ignored
+        self.assertEqual(r.status_code, 302, self.errors(r))
+        sale = Sales.objects.get()
+        self.assertEqual((sale.total_amount, sale.amount_paid, sale.balance), (25000, 1, 24999))
+        self.assertEqual((self.stock(self.dior), self.stock(self.ck), self.stock(self.bottle)), (496, 498, 9))
+        bottle_line = SalesItem.objects.get(is_blend=True)
+        self.assertEqual((bottle_line.sale_price, bottle_line.blend_name), (25000, 'Custom blend'))
+        parts = {i.product_id: (i.base_quantity, i.sale_price) for i in bottle_line.blend_ingredients.all()}
+        self.assertEqual(parts, {self.dior.pk: (4, 0), self.ck.pk: (2, 0)})
+        self.assertEqual(sale.number_of_items, 1)   # one blend, not three lines
+
+    def test_blend_must_fill_the_bottle_exactly(self):
+        for mix in (((self.dior, 4), (self.ck, 1)), ((self.dior, 4), (self.ck, 3))):
+            r = self.record([self.blend(*mix)])
+            self.assertEqual(r.status_code, 200)
+            self.assertIn('must fill the bottle exactly', self.errors(r))
+        self.assertFalse(Sales.objects.exists())
+        self.assertEqual(self.stock(self.dior), 500)
+
+    def test_blend_rejects_bad_rows(self):
+        cases = [
+            [self.blend((self.dior, 3), (self.dior, 3))],                       # same product twice
+            [self.blend((self.dior, 6), bottle=self.dior)],                      # not a bottle
+            [self.blend((self.bottle, 6))],                                      # bottle as ingredient
+            [{'bottle': self.bottle.pk, 'ingredients': [{'product': self.dior.pk, 'quantity': '2.5'},
+                                                        {'product': self.ck.pk, 'quantity': 3.5}]}],
+            [self.blend()],                                                      # empty
+        ]
+        for blends in cases:
+            r = self.record(blends)
+            self.assertEqual(r.status_code, 200, blends)
+        self.assertFalse(Sales.objects.exists())
+        r = self.client.post(reverse('record_sale'), {**self.post_data([]), 'blends': '{not json'})
+        self.assertFalse(Sales.objects.exists())
+
+    def test_two_blends_with_the_same_product_in_one_sale(self):
+        r = self.record([self.blend((self.dior, 4), (self.ck, 2)), self.blend((self.dior, 5), (self.ck, 1))])
+        self.assertEqual(r.status_code, 302, self.errors(r))
+        self.assertEqual(Sales.objects.get().total_amount, 50000)
+        self.assertEqual((self.stock(self.dior), self.stock(self.ck), self.stock(self.bottle)), (491, 497, 8))
+
+    def test_blend_and_normal_line_are_checked_against_stock_together(self):
+        Inventory.objects.filter(product=self.dior).update(quantity_in_stock=5)
+        line = {'product': self.dior.pk, 'unit': self.ml.pk, 'quantity': 2, 'sale_price': 1000}
+        r = self.record([self.blend((self.dior, 4), (self.ck, 2))], lines=[line], total=27000)
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('Insufficient stock for Dior Sauvage', self.errors(r))
+        self.assertFalse(Sales.objects.exists())
+
+    def test_blend_needs_a_bottle_in_stock(self):
+        Inventory.objects.filter(product=self.bottle).update(quantity_in_stock=0)
+        r = self.record([self.blend((self.dior, 4), (self.ck, 2))])
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('Insufficient stock for 6 ml Blend Bottle', self.errors(r))
+
+    def test_house_blend_name_is_kept_on_the_sale(self):
+        from app.models.blends import BlendRecipe, BlendRecipeItem
+        recipe = BlendRecipe.objects.create(name='Night Out', bottle=self.bottle)
+        BlendRecipeItem.objects.create(recipe=recipe, product=self.dior, quantity=4)
+        BlendRecipeItem.objects.create(recipe=recipe, product=self.ck, quantity=2)
+        # Staff changed the mix for this customer
+        r = self.record([self.blend((self.dior, 5), (self.ck, 1), recipe=recipe.pk)])
+        self.assertEqual(r.status_code, 302, self.errors(r))
+        self.assertEqual(SalesItem.objects.get(is_blend=True).blend_name, 'Night Out')
+        self.assertEqual(self.stock(self.dior), 495)
+
+    def test_cancel_and_delete_return_blend_stock(self):
+        self.record([self.blend((self.dior, 4), (self.ck, 2))])
+        sale = Sales.objects.get()
+        ok, msg = sale.cancel_sale(self.user, 'test')
+        self.assertTrue(ok, msg)
+        self.assertEqual((self.stock(self.dior), self.stock(self.ck), self.stock(self.bottle)), (500, 500, 10))
+
+        self.record([self.blend((self.dior, 4), (self.ck, 2))])
+        sale = Sales.objects.get(is_cancelled=False)
+        self.client.post(reverse('sales_delete_view', args=[sale.pk]))
+        self.assertEqual((self.stock(self.dior), self.stock(self.ck), self.stock(self.bottle)), (500, 500, 10))
+
+    def test_edit_sale_keeps_or_removes_whole_blends(self):
+        self.record([self.blend((self.dior, 4), (self.ck, 2)), self.blend((self.dior, 6))], total=50000)
+        sale = Sales.objects.get()
+        first, second = SalesItem.objects.filter(is_blend=True).order_by('id')
+        url = reverse('sales_update_view', args=[sale.pk])
+        r = self.client.get(url)
+        self.assertEqual(r.context['formset'].total_form_count(), 0)   # blends are not formset lines
+        self.assertEqual(len(r.context['existing_blends']), 2)
+
+        data = self.post_data([], total=25000)
+        data['remove_blend'] = [second.pk]
+        r = self.client.post(url, data)
+        self.assertEqual(r.status_code, 302, self.errors(r))
+        sale.refresh_from_db()
+        self.assertEqual(sale.total_amount, 25000)
+        self.assertEqual(list(SalesItem.objects.filter(is_blend=True)), [first])
+        self.assertEqual((self.stock(self.dior), self.stock(self.ck), self.stock(self.bottle)), (496, 498, 9))
+
+        # Add a new blend while keeping the first
+        r = self.client.post(url, self.post_data([self.blend((self.ck, 6))], total=50000))
+        self.assertEqual(r.status_code, 302, self.errors(r))
+        sale.refresh_from_db()
+        self.assertEqual(sale.total_amount, 50000)
+        self.assertEqual((self.stock(self.ck), self.stock(self.bottle)), (492, 8))
+
+    def test_edit_does_not_add_back_what_kept_blends_hold(self):
+        Inventory.objects.filter(product=self.dior).update(quantity_in_stock=6)
+        self.record([self.blend((self.dior, 4), (self.ck, 2))])
+        sale = Sales.objects.get()
+        self.assertEqual(self.stock(self.dior), 2)
+        url = reverse('sales_update_view', args=[sale.pk])
+        line = {'product': self.dior.pk, 'unit': self.ml.pk, 'quantity': 3, 'sale_price': 1000}
+        r = self.client.post(url, self.post_data([], lines=[line], total=28000))
+        self.assertEqual(r.status_code, 200)              # only 2 ml free; the blend keeps its 4
+        line['quantity'] = 2
+        r = self.client.post(url, self.post_data([], lines=[line], total=27000))
+        self.assertEqual(r.status_code, 302, self.errors(r))
+        self.assertEqual(self.stock(self.dior), 0)
+
+    def test_normal_lines_still_one_per_product_and_unit(self):
+        line = {'product': self.dior.pk, 'unit': self.ml.pk, 'quantity': 2, 'sale_price': 1000}
+        r = self.record([], lines=[line, dict(line)], total=4000)
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(Sales.objects.exists())
+
+    def test_blends_switched_off(self):
+        from app.models.organization import OrganizationSetting
+        from app.forms.product_forms import ProductForm
+        org = OrganizationSetting.load()
+        org.enable_blends = False
+        org.save()
+        r = self.record([self.blend((self.dior, 4), (self.ck, 2))])
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('switched off', self.errors(r))
+        self.assertFalse(Sales.objects.exists())
+        self.assertNotIn('blend_capacity', ProductForm().fields)
+        self.assertNotIn('blend_price', ProductForm().fields)
+        page = self.client.get(reverse('record_sale'))
+        self.assertNotContains(page, 'id="open-blend-modal"')
+        self.assertNotContains(page, 'House Blends')
+        self.assertEqual(self.client.get(reverse('blend_recipe_list')).status_code, 302)
+
+    def test_record_sale_page_offers_blends(self):
+        r = self.client.get(reverse('record_sale'))
+        self.assertContains(r, 'id="open-blend-modal"')
+        self.assertContains(r, 'House Blends')       # menu
+        self.assertContains(r, 'Blend Usage')
+        setup = r.context['blend_setup']
+        self.assertEqual(setup['bottles'], [{'id': self.bottle.pk, 'name': '6 ml Blend Bottle', 'capacity': 6,
+                                             'price': 25000, 'wholesale_price': 20000, 'problem': ''}])
+        self.assertEqual({i['id'] for i in setup['ingredients']}, {self.dior.pk, self.ck.pk})
+
+    def test_bottle_without_a_blend_price_is_listed_but_cannot_be_sold(self):
+        bare = self.make_product('10 ml Bottle', self.piece, 2000, stock=5, cost=600, capacity=10)
+        setup = self.client.get(reverse('record_sale')).context['blend_setup']
+        self.assertIn({'id': bare.pk, 'name': '10 ml Bottle', 'capacity': 10, 'price': None,
+                       'wholesale_price': None, 'problem': 'no blend price set'}, setup['bottles'])
+        r = self.record([self.blend((self.dior, 6), (self.ck, 4), bottle=bare)])
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('no blend price set', self.errors(r))
+        self.assertFalse(Sales.objects.exists())
+
+    def test_wholesale_blend_uses_the_wholesale_blend_price(self):
+        wholesale = {**self.blend((self.dior, 4), (self.ck, 2)), 'level': 'WHOLESALE'}
+        r = self.record([wholesale, self.blend((self.dior, 3), (self.ck, 3))], total=45000)
+        self.assertEqual(r.status_code, 302, self.errors(r))
+        self.assertEqual(Sales.objects.get().total_amount, 20000 + 25000)
+        levels = sorted(SalesItem.objects.filter(is_blend=True).values_list('price_level', 'sale_price'))
+        self.assertEqual(levels, [('RETAIL', 25000), ('WHOLESALE', 20000)])
+
+    def test_wholesale_blend_needs_a_wholesale_blend_price(self):
+        Product.objects.filter(pk=self.bottle.pk).update(blend_wholesale_price=None)
+        r = self.record([{**self.blend((self.dior, 4), (self.ck, 2)), 'level': 'WHOLESALE'}])
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('no wholesale blend price set', self.errors(r))
+        r = self.record([{**self.blend((self.dior, 4), (self.ck, 2)), 'level': 'CHEAP'}])
+        self.assertIn('choose Retail or Wholesale', self.errors(r))
+        self.assertFalse(Sales.objects.exists())
+
+    def test_empty_bottle_sells_at_its_unit_price_and_a_blend_at_the_blend_price(self):
+        empty = {'product': self.bottle.pk, 'unit': self.piece.pk, 'quantity': 2, 'sale_price': 1500}
+        r = self.record([self.blend((self.dior, 4), (self.ck, 2))], lines=[empty], total=28000)
+        self.assertEqual(r.status_code, 302, self.errors(r))
+        sale = Sales.objects.get()
+        self.assertEqual(sale.total_amount, 25000 + 2 * 1500)
+        self.assertEqual(self.stock(self.bottle), 7)         # 2 sold empty + 1 in the blend
+
+    def test_product_form_needs_capacity_and_blend_price_together(self):
+        from app.forms.product_forms import ProductForm
+        base = {'name': 'Bottle', 'sku': 'B-1', 'is_active': 'on'}
+        self.assertIn('blend_price', ProductForm({**base, 'blend_capacity': 6}).errors)
+        self.assertIn('blend_capacity', ProductForm({**base, 'blend_price': 25000}).errors)
+        self.assertTrue(ProductForm({**base, 'blend_capacity': 6, 'blend_price': 25000}).is_valid())
+        self.assertIn('blend_price', ProductForm({**base, 'blend_capacity': 6, 'blend_wholesale_price': 20000}).errors)
+        self.assertTrue(ProductForm({**base, 'blend_capacity': 6, 'blend_price': 25000,
+                                     'blend_wholesale_price': 20000}).is_valid())
+
+    def test_sale_detail_lists_the_mix(self):
+        self.record([self.blend((self.dior, 4), (self.ck, 2))])
+        r = self.client.get(reverse('sales_detail', args=[Sales.objects.get().pk]))
+        self.assertContains(r, '4 ml Dior Sauvage')
+        self.assertContains(r, '2 ml CK One')
+
+    def test_house_blend_form_must_fill_the_bottle(self):
+        def data(q1, q2):
+            return {'name': 'Night Out', 'bottle': self.bottle.pk, 'is_active': 'on',
+                    'items-TOTAL_FORMS': 2, 'items-INITIAL_FORMS': 0, 'items-MIN_NUM_FORMS': 0, 'items-MAX_NUM_FORMS': 1000,
+                    'items-0-product': self.dior.pk, 'items-0-quantity': q1,
+                    'items-1-product': self.ck.pk, 'items-1-quantity': q2}
+        from app.models.blends import BlendRecipe
+        r = self.client.post(reverse('blend_recipe_add'), data(4, 1))
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(BlendRecipe.objects.exists())
+        r = self.client.post(reverse('blend_recipe_add'), data(4, 2))
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(BlendRecipe.objects.get().total_quantity, 6)
+        self.assertContains(self.client.get(reverse('blend_recipe_list')), 'Night Out')
+
+    def test_blend_usage_report(self):
+        self.record([self.blend((self.dior, 4), (self.ck, 2)), self.blend((self.dior, 5), (self.ck, 1))], total=50000)
+        r = self.client.get(reverse('blend_usage_report'))
+        used = {row['product__name']: (row['used'], row['blends']) for row in r.context['ingredients']}
+        self.assertEqual(used, {'Dior Sauvage': (9, 2), 'CK One': (3, 2)})
+        self.assertEqual((r.context['total_blends'], r.context['total_revenue']), (2, 50000))

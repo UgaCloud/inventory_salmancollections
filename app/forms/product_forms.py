@@ -19,8 +19,27 @@ class ProductForm(ModelForm):
             'description': Textarea(attrs={'rows': 3}),
         }
 
+    def clean(self):
+        cleaned = super().clean()
+        if 'blend_capacity' in self.fields:
+            capacity, price = cleaned.get('blend_capacity'), cleaned.get('blend_price')
+            if capacity and price is None:
+                self.add_error('blend_price', 'A blend bottle needs the price of a full blend.')
+            wholesale = cleaned.get('blend_wholesale_price')
+            if (price is not None or wholesale is not None) and not capacity:
+                self.add_error('blend_capacity', 'Set how much the bottle holds, or clear the blend prices.')
+            if wholesale is not None and price is None and capacity:
+                self.add_error('blend_price', 'Set the Retail blend price too.')
+        return cleaned
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        from app.models.organization import OrganizationSetting
+        if not OrganizationSetting.load().enable_blends:
+            # Blends off: leave the fields out (and a bottle's settings untouched on save)
+            del self.fields['blend_capacity']
+            del self.fields['blend_price']
+            del self.fields['blend_wholesale_price']
         from app.models.products import CompatibilityValue
         from app.services.compatibility import grouped
         values = list(CompatibilityValue.objects.select_related('type'))

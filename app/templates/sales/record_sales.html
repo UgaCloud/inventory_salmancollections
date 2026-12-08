@@ -167,9 +167,49 @@
                     <button type="button" class="btn btn-success btn-sm" id="add-form-row">
                         <i class="fas fa-plus"></i> Add Item
                     </button>
+                    {% if blend_setup %}
+                    <button type="button" class="btn btn-outline-primary btn-sm ms-1" id="open-blend-modal">
+                        <i class="fas fa-flask"></i> Add Blend
+                    </button>
+                    {% endif %}
                     {% if formset.non_form_errors %}
                         <div class="alert alert-danger mt-2">{{ formset.non_form_errors }}</div>
                     {% endif %}
+                </div>
+
+                {% if blend_setup or existing_blends %}
+                <!-- Blends: built in the Add Blend panel, sent as JSON in the blends field (app.services.blends) -->
+                <div id="blends-section" class="mt-4"{% if not existing_blends %} style="display: none;"{% endif %}>
+                    <h5>Blends</h5>
+                    <div class="table-responsive">
+                        <table class="table table-bordered">
+                            <thead>
+                                <tr>
+                                    <th style="width: 30%;">Blend</th>
+                                    <th>Mix</th>
+                                    <th style="width: 14%;" class="text-center">Price</th>
+                                    <th style="width: 10%;" class="text-center">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody id="blends-body">
+                                {% for blend in existing_blends %}
+                                <tr class="existing-blend-row" data-price="{{ blend.sale_price|floatformat:0 }}">
+                                    <td><strong>{{ blend.blend_name }}</strong>{% if blend.price_level == 'WHOLESALE' %} <span class="badge bg-info">Wholesale</span>{% endif %}<small class="d-block text-muted">{{ blend.product.name }}</small></td>
+                                    <td>{% for ing in blend.blend_ingredients.all %}{{ ing.quantity }} {{ ing.unit }} {{ ing.product.name }}{% if not forloop.last %} + {% endif %}{% endfor %}</td>
+                                    <td class="text-center fw-bold">{{ blend.sale_price|floatformat:0 }}</td>
+                                    <td class="text-center">
+                                        <label class="small text-nowrap"><input type="checkbox" name="remove_blend" value="{{ blend.pk }}" class="remove-existing-blend"> Remove</label>
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% if existing_blends %}<small class="text-muted">To change a saved blend, tick Remove and add it again.</small>{% endif %}
+                </div>
+                {% if blend_setup %}<input type="hidden" name="blends" id="blends-input" value="{{ blends_json }}">{% endif %}
+                {% endif %}
+                <div>
                 </div>
                 
                 <div class="row mt-4">
@@ -264,6 +304,60 @@
     </div>
 
     <!-- Stock Validation Error Modal -->
+    {% if blend_setup %}
+    <!-- Add Blend panel -->
+    <div class="modal fade" id="blendModal" tabindex="-1" aria-labelledby="blendModalLabel" aria-hidden="true">
+      <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title" id="blendModalLabel">Add Blend</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <div class="row g-2 mb-3">
+              <div class="col-md-4">
+                <label class="form-label fw-bold" for="blend-recipe">House blend</label>
+                <select id="blend-recipe" class="form-select">
+                  <option value="">Custom blend</option>
+                </select>
+                <small class="text-muted">Fills in the mix; you can still change it.</small>
+              </div>
+              <div class="col-md-5">
+                <label class="form-label fw-bold" for="blend-bottle">Bottle</label>
+                <select id="blend-bottle" class="form-select">
+                  <option value="">Choose a bottle</option>
+                </select>
+                <small id="blend-bottle-available" class="text-muted"></small>
+              </div>
+              <div class="col-md-3">
+                <label class="form-label fw-bold" for="blend-level">Price level</label>
+                <select id="blend-level" class="form-select">
+                  <option value="RETAIL">Retail</option>
+                  <option value="WHOLESALE">Wholesale</option>
+                </select>
+              </div>
+            </div>
+            <table class="table table-bordered mb-2">
+              <thead>
+                <tr><th>Product</th><th style="width: 130px;">Amount</th><th style="width: 130px;" class="text-center">Available</th><th style="width: 50px;"></th></tr>
+              </thead>
+              <tbody id="blend-ingredients"></tbody>
+            </table>
+            <button type="button" class="btn btn-success btn-sm" id="blend-add-ingredient"><i class="fas fa-plus"></i> Add Product</button>
+            <div class="mt-3 fs-16">Filled: <span id="blend-filled" class="fw-bold">0</span> / <span id="blend-capacity">?</span>
+              <span class="ms-3">Price: <span id="blend-price" class="fw-bold">0</span></span></div>
+            <div id="blend-error" class="text-danger mt-1"></div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+            <button type="button" class="btn btn-primary" id="blend-save" disabled>Add to Sale</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    {{ blend_setup|json_script:"blend-setup" }}
+    {% endif %}
+
     <div class="modal fade" id="stockValidationModal" tabindex="-1" aria-labelledby="stockValidationModalLabel" aria-hidden="true">
       <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
@@ -1113,6 +1207,7 @@
             document.querySelectorAll('.formset-row').forEach(row => {
                 grandTotal += calculateRowSubtotal(row);
             });
+            grandTotal += blendsTotal();
             
             // Update grand total display
             const grandTotalElement = document.getElementById('grand-total');
@@ -1213,6 +1308,10 @@
                         }
                     });
                     
+                    if (saleHasBlends()) {
+                        hasValidItem = true;
+                    }
+                    
                     if (!hasValidItem) {
                         event.preventDefault();
                         event.stopPropagation();
@@ -1250,6 +1349,16 @@
                         modal.show();
                         return false;
                     }
+                    
+                    // New rows left without a product are not sent, so the
+                    // formset skips them (e.g. a sale of blends only)
+                    document.querySelectorAll('.formset-row').forEach(row => {
+                        const product = row.querySelector('.product-select');
+                        const id = row.querySelector('input[name$="-id"]');
+                        if (product && !product.value && !(id && id.value)) {
+                            row.querySelectorAll('input, select').forEach(el => { el.disabled = true; });
+                        }
+                    });
                     
                     return true;
                 });
@@ -1524,5 +1633,255 @@
                 });
             }
         })();
+    </script>
+    <script>
+        // ---- Blends (app.services.blends) -------------------------------
+        // New blends live in `pendingBlends` and are sent as JSON in the
+        // hidden blends field; the server prices and checks them again.
+        let pendingBlends = [];
+        const blendSetupEl = document.getElementById('blend-setup');
+        const blendSetup = blendSetupEl ? JSON.parse(blendSetupEl.textContent) : null;
+
+        // A blend's price: the bottle's blend price at the level (null if none)
+        function blendPrice(bottle, level) {
+            if (!bottle || bottle.problem) return null;
+            return level === 'WHOLESALE' ? bottle.wholesale_price : bottle.price;
+        }
+
+        function blendsTotal() {
+            let total = 0;
+            if (blendSetup) {
+                pendingBlends.forEach(b => {
+                    total += blendPrice(blendSetup.bottles.find(x => x.id === b.bottle), b.level) || 0;
+                });
+            }
+            document.querySelectorAll('.existing-blend-row').forEach(row => {
+                const remove = row.querySelector('.remove-existing-blend');
+                if (!remove || !remove.checked) total += parseFloat(row.dataset.price) || 0;
+            });
+            return total;
+        }
+
+        function saleHasBlends() {
+            if (pendingBlends.length) return true;
+            return Array.from(document.querySelectorAll('.existing-blend-row'))
+                .some(row => !row.querySelector('.remove-existing-blend').checked);
+        }
+
+        document.addEventListener('change', function (e) {
+            if (e.target.classList && e.target.classList.contains('remove-existing-blend')) updateGrandTotal();
+        });
+
+        if (blendSetup) {
+            const byId = (list, id) => list.find(x => x.id === id);
+            const input = document.getElementById('blends-input');
+            const section = document.getElementById('blends-section');
+            const body = document.getElementById('blends-body');
+            const modalEl = document.getElementById('blendModal');
+            const recipeSelect = document.getElementById('blend-recipe');
+            const bottleSelect = document.getElementById('blend-bottle');
+            const levelSelect = document.getElementById('blend-level');
+            const rows = document.getElementById('blend-ingredients');
+            const saveBtn = document.getElementById('blend-save');
+            const errorEl = document.getElementById('blend-error');
+            const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+
+            blendSetup.recipes.forEach(r => recipeSelect.add(new Option(r.name, r.id)));
+            blendSetup.bottles.forEach(b => {
+                // A bottle that cannot be sold as a blend: listed, not selectable, with the reason
+                const option = new Option(b.problem
+                    ? `${b.name} (${b.capacity}) - ${b.problem}`
+                    : `${b.name} (${b.capacity}) - ${formatNumber(b.price)}`
+                      + (b.wholesale_price != null ? ` / wholesale ${formatNumber(b.wholesale_price)}` : ''), b.id);
+                option.disabled = !!b.problem;
+                bottleSelect.add(option);
+            });
+            const saleStoreId = () => (document.getElementById('id_store') || {}).value || '';
+            const productOptions = '<option value="">Choose a product</option>' + blendSetup.ingredients
+                .map(p => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');
+
+            function syncInput() {
+                input.value = pendingBlends.length ? JSON.stringify(pendingBlends.map(b => ({
+                    recipe: b.recipe, bottle: b.bottle, level: b.level, ingredients: b.ingredients,
+                }))) : '';
+            }
+
+            function describe(blend) {
+                return blend.ingredients.map(i => {
+                    const p = byId(blendSetup.ingredients, i.product);
+                    return `${i.quantity} ${p ? escapeHtml(p.unit) + ' ' + escapeHtml(p.name) : '?'}`;
+                }).join(' + ');
+            }
+
+            function renderBlends() {
+                body.querySelectorAll('.new-blend-row').forEach(r => r.remove());
+                pendingBlends.forEach((blend, index) => {
+                    const bottle = byId(blendSetup.bottles, blend.bottle);
+                    const recipe = blend.recipe ? byId(blendSetup.recipes, blend.recipe) : null;
+                    body.insertAdjacentHTML('beforeend', `
+                        <tr class="new-blend-row">
+                            <td><strong>${escapeHtml(recipe ? recipe.name : 'Custom blend')}</strong>
+                                ${blend.level === 'WHOLESALE' ? '<span class="badge bg-info">Wholesale</span>' : ''}
+                                <small class="d-block text-muted">${bottle ? escapeHtml(bottle.name) : '?'}</small></td>
+                            <td>${describe(blend)}</td>
+                            <td class="text-center fw-bold">${formatNumber(blendPrice(bottle, blend.level) || 0)}</td>
+                            <td class="text-center"><button type="button" class="btn btn-danger btn-sm remove-blend" data-index="${index}"><i class="fas fa-trash"></i></button></td>
+                        </tr>`);
+                });
+                section.style.display = body.querySelector('tr') ? '' : 'none';
+                syncInput();
+                updateGrandTotal();
+            }
+
+            body.addEventListener('click', function (e) {
+                const btn = e.target.closest('.remove-blend');
+                if (!btn) return;
+                pendingBlends.splice(parseInt(btn.dataset.index, 10), 1);
+                renderBlends();
+            });
+
+            // Restore blends sent back after a failed save
+            if (input.value) {
+                try { pendingBlends = JSON.parse(input.value).map(b => ({
+                    recipe: b.recipe ? parseInt(b.recipe, 10) : null, bottle: parseInt(b.bottle, 10),
+                    level: b.level === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL',
+                    ingredients: (b.ingredients || []).map(i => ({product: parseInt(i.product, 10), quantity: parseInt(i.quantity, 10)})),
+                })); } catch (err) { pendingBlends = []; }
+                renderBlends();
+            }
+
+            async function showAvailable(row) {
+                const badge = row.querySelector('.blend-available');
+                const productId = row.querySelector('.blend-product').value;
+                const storeId = saleStoreId();
+                badge.textContent = productId && !storeId ? 'Choose store' : '-';
+                if (!productId || !storeId) return;
+                const info = await fetchProductStockInfo(productId, storeId);
+                const product = byId(blendSetup.ingredients, parseInt(productId, 10));
+                if (info) badge.textContent = `${formatNumber(info.available_stock || 0)} ${product ? product.unit : ''}`;
+            }
+
+            function addIngredientRow(productId, quantity) {
+                rows.insertAdjacentHTML('beforeend', `
+                    <tr class="blend-row">
+                        <td><select class="form-select blend-product">${productOptions}</select></td>
+                        <td><input type="number" min="1" step="1" class="form-control blend-qty" value="${quantity || ''}"></td>
+                        <td class="text-center"><span class="badge bg-info blend-available">-</span></td>
+                        <td class="text-center"><button type="button" class="btn btn-outline-danger btn-sm blend-remove-row">&times;</button></td>
+                    </tr>`);
+                const row = rows.lastElementChild;
+                const select = row.querySelector('.blend-product');
+                if (productId) select.value = String(productId);
+                if (window.jQuery && jQuery().select2) {
+                    $(select).select2({ dropdownParent: $(modalEl), width: '100%' });
+                    $(select).on('select2:select', () => { showAvailable(row); refreshBlend(); });
+                }
+                select.addEventListener('change', () => { showAvailable(row); refreshBlend(); });
+                if (productId) showAvailable(row);
+            }
+
+            function readBlend() {
+                const bottle = byId(blendSetup.bottles, parseInt(bottleSelect.value, 10));
+                const ingredients = [];
+                rows.querySelectorAll('.blend-row').forEach(row => {
+                    const product = parseInt(row.querySelector('.blend-product').value, 10);
+                    const qtyText = row.querySelector('.blend-qty').value;
+                    ingredients.push({ product: product || null, quantity: /^\d+$/.test(qtyText) ? parseInt(qtyText, 10) : null });
+                });
+                return { bottle, level: levelSelect.value, ingredients };
+            }
+
+            // The same rules as the server: bottle chosen, each row complete,
+            // no product twice, one unit, filling the bottle exactly
+            function refreshBlend() {
+                const { bottle, level, ingredients } = readBlend();
+                const price = blendPrice(bottle, level);
+                const filled = ingredients.reduce((sum, i) => sum + (i.quantity || 0), 0);
+                const units = new Set(ingredients.filter(i => i.product).map(i => (byId(blendSetup.ingredients, i.product) || {}).unit));
+                const unit = units.size === 1 ? [...units][0] : '';
+                document.getElementById('blend-filled').textContent = `${filled} ${unit}`;
+                document.getElementById('blend-capacity').textContent = bottle ? `${bottle.capacity} ${unit}` : '?';
+                document.getElementById('blend-price').textContent = formatNumber(price || 0);
+
+                let error = '';
+                const products = ingredients.map(i => i.product).filter(Boolean);
+                if (!bottle) error = 'Choose a bottle.';
+                else if (bottle.problem) error = `${bottle.name} cannot be sold as a blend: ${bottle.problem} (Products > Edit).`;
+                else if (price == null) error = `${bottle.name} has no wholesale blend price (Products > Edit).`;
+                else if (!ingredients.length) error = 'Add at least one product.';
+                else if (ingredients.some(i => !i.product)) error = 'Choose a product on every row.';
+                else if (ingredients.some(i => !i.quantity || i.quantity < 1)) error = 'Enter a whole amount of at least 1 on every row.';
+                else if (new Set(products).size !== products.length) error = 'A product is in the blend twice.';
+                else if (units.size > 1) error = 'These products use different units.';
+                else if (filled > bottle.capacity) error = `Too much: ${filled - bottle.capacity} ${unit} over what the bottle holds.`;
+                else if (filled < bottle.capacity) error = `${bottle.capacity - filled} ${unit} still to fill.`;
+
+                document.getElementById('blend-filled').className = !error ? 'fw-bold text-success' : 'fw-bold text-danger';
+                errorEl.textContent = error;
+                saveBtn.disabled = !!error;
+                return error ? null : { bottle: bottle.id, level, ingredients };
+            }
+
+            async function showBottleAvailable() {
+                const note = document.getElementById('blend-bottle-available');
+                const bottleId = bottleSelect.value;
+                note.textContent = '';
+                if (!bottleId) return;
+                if (!saleStoreId()) { note.textContent = "Choose the sale's store to see stock."; return; }
+                const info = await fetchProductStockInfo(bottleId, saleStoreId());
+                if (info) note.textContent = `In stock in this store: ${formatNumber(info.available_stock || 0)}`;
+            }
+
+            // The sale's store decides the stock shown in the panel
+            function refreshPanelStock() {
+                rows.querySelectorAll('.blend-row').forEach(showAvailable);
+                showBottleAvailable();
+            }
+            $(document).on('change', '#id_store', refreshPanelStock);
+
+            function resetPanel() {
+                recipeSelect.value = '';
+                levelSelect.value = 'RETAIL';
+                bottleSelect.value = '';
+                rows.innerHTML = '';
+                addIngredientRow();
+                addIngredientRow();
+                refreshBlend();
+                showBottleAvailable();
+            }
+
+            recipeSelect.addEventListener('change', function () {
+                const recipe = byId(blendSetup.recipes, parseInt(this.value, 10));
+                if (!recipe) return;
+                bottleSelect.value = String(recipe.bottle);
+                rows.innerHTML = '';
+                recipe.items.forEach(i => addIngredientRow(i.product, i.quantity));
+                refreshBlend();
+                showBottleAvailable();
+            });
+            bottleSelect.addEventListener('change', () => { refreshBlend(); showBottleAvailable(); });
+            levelSelect.addEventListener('change', refreshBlend);
+            rows.addEventListener('input', refreshBlend);
+            rows.addEventListener('click', function (e) {
+                if (e.target.closest('.blend-remove-row')) {
+                    e.target.closest('.blend-row').remove();
+                    refreshBlend();
+                }
+            });
+            document.getElementById('blend-add-ingredient').addEventListener('click', () => { addIngredientRow(); refreshBlend(); });
+
+            document.getElementById('open-blend-modal').addEventListener('click', function () {
+                resetPanel();
+                bootstrap.Modal.getOrCreateInstance(modalEl).show();
+            });
+
+            saveBtn.addEventListener('click', function () {
+                const blend = refreshBlend();
+                if (!blend) return;
+                pendingBlends.push({ recipe: recipeSelect.value ? parseInt(recipeSelect.value, 10) : null, ...blend });
+                renderBlends();
+                bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+            });
+        }
     </script>
 {% endblock %}

@@ -319,7 +319,8 @@ class Sales(models.Model):
 
     @property
     def number_of_items(self):
-        return self.items.count()
+        # A blend counts once (its ingredient lines are part of it)
+        return self.items.filter(blend_parent__isnull=True).count()
     
     def cancel_sale(self, user, reason=""):
         """Cancel the sale and return stock"""
@@ -364,12 +365,28 @@ class SalesItem(models.Model):
     price_level = models.CharField(max_length=10, choices=[('RETAIL', 'Retail'), ('WHOLESALE', 'Wholesale')],
                                    default='RETAIL')
     is_cancelled = models.BooleanField(default=False)
+    # Blends (OrganizationSetting.enable_blends): a blend is a bottle line
+    # (is_blend, sold at the bottle's fixed price) with ingredient lines
+    # pointing at it through blend_parent (sale_price 0, quantity in the
+    # ingredient's base unit). Stock, returns and cost of goods treat every
+    # one of them as an ordinary line.
+    is_blend = models.BooleanField(default=False)
+    blend_parent = models.ForeignKey('self', null=True, blank=True, on_delete=models.CASCADE,
+                                     related_name='blend_ingredients')
+    blend_name = models.CharField(max_length=100, blank=True)
 
     class Meta:
-        unique_together = ("order", "product", "unit")
+        # (order, product, unit) used to be unique; a sale can now hold the
+        # same product in several blends. Normal lines are still kept unique
+        # by BaseSalesItemFormSet.clean().
         indexes = [
             models.Index(fields=['order', 'is_cancelled']),
         ]
+
+    @property
+    def is_blend_part(self):
+        """True for a blend's bottle line and for its ingredient lines."""
+        return self.is_blend or self.blend_parent_id is not None
 
     def clean(self):
         """Validate conversion factor exists"""

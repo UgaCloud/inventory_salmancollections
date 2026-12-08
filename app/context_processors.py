@@ -100,6 +100,7 @@ def app_menu(request):
             'children': [
                 {'label': 'Record Sale', 'url_name': 'record_sale'},
                 {'label': 'Sales List', 'url_name': 'sales_list'},
+                {'label': 'House Blends', 'url_name': 'blend_recipe_list', 'feature': 'enable_blends'},
                 {'label': 'Sales Return', 'url_name': 'under_maintenance_page'},
                 {'label': 'Quotation', 'url_name': 'under_maintenance_page'},
                 {
@@ -154,6 +155,7 @@ def app_menu(request):
                 # {'label': 'Report Dashboard', 'url_name': 'reports_dashboard'}, 
                 # {'label': 'Report details', 'url_name': 'reports_details'},
                 {'label': 'Sales Report', 'url_name': 'sales_details'},
+                {'label': 'Blend Usage', 'url_name': 'blend_usage_report', 'feature': 'enable_blends'},
                 {'label': 'Purchase Report', 'url_name': 'purchase_details'},
                 {'label': 'Inventory Report', 'url_name': 'inventory_details'},
                 {'label': 'Transfer Report', 'url_name': 'transfer_details'},
@@ -181,8 +183,14 @@ def app_menu(request):
         },
     ]
 
+    organization = OrganizationSetting.load()
+
     def item_allowed(item):
         """Check if menu item is allowed based on module access"""
+        # Feature switched off for this business (OrganizationSetting flags)
+        if item.get('feature') and not getattr(organization, item['feature'], False):
+            return False
+
         # Superuser sees everything
         if getattr(user, 'is_superuser', False):
             return True

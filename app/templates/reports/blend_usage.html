@@ -1,0 +1,83 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">Blend Usage</h4>
+            <h6>What went into blends from {{ start|date:"M d, Y" }} to {{ end|date:"M d, Y" }}</h6>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-body">
+        <form method="get" class="row g-2 align-items-end">
+            <div class="col-md-3"><label class="form-label">From</label><input type="date" name="start" value="{{ start|date:'Y-m-d' }}" class="form-control"></div>
+            <div class="col-md-3"><label class="form-label">To</label><input type="date" name="end" value="{{ end|date:'Y-m-d' }}" class="form-control"></div>
+            <div class="col-md-3"><label class="form-label">Store</label>
+                <select name="store" class="form-select">
+                    <option value="">All stores</option>
+                    {% for store in stores %}<option value="{{ store.id }}" {% if selected_store == store.id|stringformat:"s" %}selected{% endif %}>{{ store.name }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="col-md-3"><button type="submit" class="btn btn-primary">Show</button></div>
+        </form>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-md-6"><div class="card"><div class="card-body"><p class="text-muted mb-1">Blends sold</p><h3>{{ total_blends|intcomma }}</h3></div></div></div>
+    <div class="col-md-6"><div class="card"><div class="card-body"><p class="text-muted mb-1">Blend sales</p><h3>{{ total_revenue|intcomma }}/-</h3></div></div></div>
+</div>
+
+<div class="card">
+    <div class="card-header"><h5 class="card-title mb-0">Products used in blends</h5></div>
+    <div class="table-responsive">
+        <table class="table mb-0">
+            <thead class="thead-light"><tr><th>Product</th><th class="text-end">Used</th><th class="text-end">In blends</th></tr></thead>
+            <tbody>
+                {% for row in ingredients %}
+                <tr><td>{{ row.product__name }}</td><td class="text-end">{{ row.used|intcomma }} {{ row.unit__name }}</td><td class="text-end">{{ row.blends }}</td></tr>
+                {% empty %}
+                <tr><td colspan="3" class="text-center text-muted py-4">No blends sold in this period.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-header"><h5 class="card-title mb-0">By bottle</h5></div>
+            <div class="table-responsive">
+                <table class="table mb-0">
+                    <thead class="thead-light"><tr><th>Bottle</th><th class="text-end">Sold</th><th class="text-end">Sales</th></tr></thead>
+                    <tbody>
+                        {% for row in bottles %}
+                        <tr><td>{{ row.product__name }}</td><td class="text-end">{{ row.sold }}</td><td class="text-end">{{ row.revenue|default:0|intcomma }}/-</td></tr>
+                        {% empty %}<tr><td colspan="3" class="text-center text-muted">None</td></tr>{% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-header"><h5 class="card-title mb-0">By blend</h5></div>
+            <div class="table-responsive">
+                <table class="table mb-0">
+                    <thead class="thead-light"><tr><th>Blend</th><th class="text-end">Sold</th></tr></thead>
+                    <tbody>
+                        {% for row in named %}
+                        <tr><td>{{ row.blend_name|default:"Custom blend" }}</td><td class="text-end">{{ row.sold }}</td></tr>
+                        {% empty %}<tr><td colspan="2" class="text-center text-muted">None</td></tr>{% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

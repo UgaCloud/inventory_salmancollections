@@ -182,7 +182,9 @@ class SalesForm(forms.ModelForm):
 class SalesItemForm(ModelForm):
     class Meta:
         model = SalesItem
-        fields = "__all__"
+        # Blend lines are built on the server from the blends field
+        # (app.services.blends), never from the line formset
+        exclude = ('is_blend', 'blend_parent', 'blend_name')
         widgets = {
             'product': forms.Select(attrs={
                 'class': 'select2',
@@ -576,8 +578,26 @@ TransferRequestItemFormSet = inlineformset_factory(
     TransferRequest, TransferRequestItem, fields='__all__', extra=0
 )
 
+class BaseSalesItemFormSet(forms.BaseInlineFormSet):
+    """Normal (non-blend) lines: one line per product and unit."""
+
+    def clean(self):
+        super().clean()
+        seen = set()
+        for form in self.forms:
+            cd = getattr(form, 'cleaned_data', None) or {}
+            if not cd or cd.get('DELETE') or not cd.get('product') or not cd.get('unit'):
+                continue
+            key = (cd['product'].pk, cd['unit'].pk)
+            if key in seen:
+                raise forms.ValidationError(
+                    f"{cd['product'].name} in {cd['unit']} is on two lines. "
+                    "Put the whole quantity on one line.")
+            seen.add(key)
+
+
 SalesItemFormSet = inlineformset_factory(
-    Sales, SalesItem, form=SalesItemForm, extra=0, can_delete=True
+    Sales, SalesItem, form=SalesItemForm, formset=BaseSalesItemFormSet, extra=0, can_delete=True
 )
 
 StockAdjustmentItemFormSet = inlineformset_factory(
