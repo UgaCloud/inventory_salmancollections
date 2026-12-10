@@ -132,7 +132,7 @@
 #     # transfer.total_quantity = sum(item.quantity for item in transfer.items.all())
 #     # transfer.is_overdue = (
 #     #     transfer.expected_delivery_date and 
-#     #     transfer.expected_delivery_date < timezone.now().date() and
+#     #     transfer.expected_delivery_date < timezone.localdate() and
 #     #     transfer.status != 'completed'
 #     # )
     

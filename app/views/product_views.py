@@ -95,6 +95,7 @@ def products_page_context(request, form):
             'blend_capacity': product.blend_capacity,
             'blend_price': product.blend_price,
             'blend_wholesale_price': product.blend_wholesale_price,
+            'vat_exempt': product.vat_exempt,
             'default_price': float(first_price.price) if first_price and first_price.price else 0,
             'default_unit': str(first_price.unit) if first_price else 'Piece',
             'category_name': product.category.name if product.category else None,
@@ -521,9 +522,15 @@ def store_view(request):
 def edit_store_view(request, store_id):
     store = get_object_or_404(StoreLocation, id=store_id)
     if request.method == 'POST':
+        old_float = store.opening_float
         form = StoreLocationForm(request.POST, instance=store)
         if form.is_valid():
-            form.save()
+            store = form.save()
+            if store.opening_float != old_float:
+                # The first closed day opens with the float: carry the change through
+                from datetime import date
+                from app.services.daily_cash import roll_forward
+                roll_forward(store, date.min)
             messages.success(request, "Store updated successfully.")
             return redirect(store_view)
         else:

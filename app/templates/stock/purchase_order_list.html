@@ -119,11 +119,12 @@
                                     {% endif %}
                                 </td>
                                 <td class="text-end" data-order="{{ purchase.total_cost }}">{{ purchase.total_cost|floatformat:0|intcomma }}</td>
-                                <td class="text-end" data-order="{{ purchase.amount_paid }}">
-                                    {% if purchase.amount_paid >= purchase.total_cost and purchase.total_cost %}<span class="text-success">{{ purchase.amount_paid|floatformat:0|intcomma }}</span>
-                                    {% elif purchase.amount_paid %}{{ purchase.amount_paid|floatformat:0|intcomma }}
+                                <td class="text-end" data-order="{{ purchase.paid_total }}">
+                                    {% if purchase.paid_total >= purchase.total_cost and purchase.total_cost %}<span class="text-success">{{ purchase.paid_total|floatformat:0|intcomma }}</span>
+                                    {% elif purchase.paid_total %}{{ purchase.paid_total|floatformat:0|intcomma }}
                                     {% else %}<span class="text-muted">Not paid</span>{% endif %}
-                                    {% if purchase.payment_method %}<div class="fs-12 text-muted">{{ purchase.payment_method.name }}</div>{% endif %}
+                                    {% if purchase.allocated %}<div class="fs-12 text-muted">incl. {{ purchase.allocated|floatformat:0|intcomma }} paid later</div>{% elif purchase.payment_method %}<div class="fs-12 text-muted">{{ purchase.payment_method.name }}</div>{% endif %}
+                                    {% if purchase.status == 'RECEIVED' and purchase.balance_due > 0 %}<div class="fs-12"><a href="{% url 'supplier_payment_list' %}?pay={{ purchase.supplier_id }}&po={{ purchase.id }}">Pay {{ purchase.balance_due|floatformat:0|intcomma }}</a></div>{% endif %}
                                 </td>
                                 <td class="order-recorded-by">
                                     <div class="d-flex align-items-center">
@@ -380,6 +381,13 @@
                                                 <input type="number" name="amount_paid" id="id_amount_paid" class="form-control" min="0" step="1" value="0">
                                                 <div class="form-text">What was paid to the supplier so far; 0 if nothing yet.</div>
                                             </div>
+                                            {% if organization.vat_registered %}
+                                            <div class="col-md-4 mb-3">
+                                                <label for="id_vat_amount" class="form-label">VAT on the invoice (UGX)</label>
+                                                <input type="number" name="vat_amount" id="id_vat_amount" class="form-control" min="0" step="1" value="0">
+                                                <div class="form-text">Enter item costs without VAT; the VAT here is added to the total owed and claimed back.</div>
+                                            </div>
+                                            {% endif %}
                                             <div class="col-md-4 mb-3">
                                                 <label for="id_payment_method" class="form-label">Paid by</label>
                                                 <select name="payment_method" id="id_payment_method" class="form-select">
@@ -1254,6 +1262,8 @@ document.addEventListener('DOMContentLoaded', function() {
                 document.getElementById('id_amount_paid').value = Math.round(data.order.amount_paid || 0);
                 document.getElementById('id_payment_method').value = data.order.payment_method_id || '';
                 document.getElementById('id_total_cost').value = data.order.total_cost || 0;
+                const vatInput = document.getElementById('id_vat_amount');
+                if (vatInput) vatInput.value = Math.round(data.order.vat_amount || 0);
                 
                 // Clear existing items
                 formsetContainer.innerHTML = '';
@@ -1405,6 +1415,7 @@ document.addEventListener('DOMContentLoaded', function() {
         document.getElementById('id_total_cost').value = '0';
         document.getElementById('id_amount_paid').value = '0';
         document.getElementById('id_payment_method').value = '';
+        if (document.getElementById('id_vat_amount')) document.getElementById('id_vat_amount').value = '0';
         
         // Reset dates
         document.getElementById('id_purchase_date').value = today;

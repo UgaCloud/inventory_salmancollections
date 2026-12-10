@@ -2175,6 +2175,883 @@ class CompatibilityTests(TestCase):
         self.assertContains(r, 'Bajaj Boxer')
 
 
+class ProfitAndLossTests(TestCase):
+    """Financial report: real cost of goods only (no made-up 60%), expenses
+    deducted for net profit, cancelled sales left out."""
+
+    setUp = PurchaseCostUnitTests.setUp
+    add = PurchaseCostUnitTests.add
+
+    def sell(self, product, unit, qty, price):
+        sale = Sales.objects.create(store=self.store, recorded_by=self.user, total_amount=0, balance=0)
+        SalesItem.objects.create(order=sale, product=product, unit=unit, quantity=qty, sale_price=price)
+        return sale
+
+    def pnl(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from app.services.profit import profit_and_loss
+        today = timezone.localdate()
+        return profit_and_loss(today - timedelta(days=1), today)
+
+    def test_net_profit_is_gross_profit_minus_expenses(self):
+        from app.models.expense import Expense
+        self.add(self.carton, 5, 1000)                  # 50 pieces at 100 each
+        self.sell(self.p, self.piece, 3, 150)           # revenue 450, cost 300
+        Expense.objects.create(store=self.store, amount=50, user='p')
+        r = self.pnl()
+        self.assertEqual(r['total_revenue'], 450)
+        self.assertEqual(r['total_cogs'], 300)
+        self.assertEqual(r['gross_profit'], 150)
+        self.assertEqual(r['total_expenses'], 50)
+        self.assertEqual(r['net_profit'], 100)          # was 150: expenses ignored
+        self.assertEqual(r['uncosted_revenue'], 0)
+
+    def test_product_without_cost_is_flagged_not_estimated(self):
+        q = Product.objects.create(name='Gift')
+        ProductUnitPrice.objects.create(product=q, unit=self.piece, conversion_factor=1, price=100)
+        PurchaseOrderItem.objects.create(order=self.order, product=q, unit=self.piece, quantity=10, unit_cost=0)
+        self.sell(q, self.piece, 2, 100)
+        r = self.pnl()
+        self.assertEqual(r['total_cogs'], 0)            # was 120 (60% of 200)
+        self.assertEqual(r['uncosted_revenue'], 200)
+        self.assertEqual(r['uncosted_products'], 1)
+
+    def test_cancelled_sale_is_left_out(self):
+        self.add(self.carton, 5, 1000)
+        sale = self.sell(self.p, self.piece, 3, 150)
+        Sales.objects.filter(pk=sale.pk).update(is_cancelled=True)
+        self.assertEqual(self.pnl()['total_revenue'], 0)
+
+    def test_report_page_shows_expenses_and_uncosted_warning(self):
+        q = Product.objects.create(name='Gift')
+        ProductUnitPrice.objects.create(product=q, unit=self.piece, conversion_factor=1, price=100)
+        PurchaseOrderItem.objects.create(order=self.order, product=q, unit=self.piece, quantity=10, unit_cost=0)
+        self.sell(q, self.piece, 2, 100)
+        r = self.client.get(reverse('financial_details'))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, 'Profit is overstated')
+        self.assertContains(r, 'Net Profit (UGX)')
+
+
+class BankAccountTests(TestCase):
+    """Bank balances, backdated transactions, and add/edit errors that used
+    to 500 (missing templates)."""
+
+    def setUp(self):
+        from app.models.finance import BankAccount
+        self.user = User.objects.create_superuser('b', 'b@example.com', 'pw')
+        self.client.force_login(self.user)
+        self.store = StoreLocation.objects.create(name='Main')
+        self.account = BankAccount.objects.create(name='Ops', account_number='001', bank_name='Stanbic',
+                                                  opening_balance=1000)
+
+    def post_tx(self, kind, amount, **extra):
+        data = {'bank_account': self.account.pk, 'store': self.store.pk, 'transaction_type': kind,
+                'money_source': 'EXTERNAL', 'amount': amount, 'user': 'b', 'date': '2026-01-15'}
+        data.update(extra)
+        return self.client.post(reverse('add_banktransaction_page'), data)
+
+    def test_balance_subtracts_withdrawals(self):
+        from app.selectors.finance_selectors import get_bank_balance
+        self.post_tx('DEPOSIT', 500)
+        self.post_tx('WITHDRAWAL', 200)
+        self.post_tx('CHARGE', 30)
+        self.assertEqual(get_bank_balance(self.account), 1270)    # was 1730: withdrawals added
+        r = self.client.get(reverse('bankaccount_list'))
+        self.assertContains(r, '1,270')
+
+    def test_transaction_can_be_backdated(self):
+        from app.models.finance import BankTransaction, CashFlow
+        self.post_tx('DEPOSIT', 500)
+        tx = BankTransaction.objects.get()
+        self.assertEqual(str(tx.date), '2026-01-15')
+        self.assertEqual(str(CashFlow.objects.get(source='bank', source_id=tx.pk).date), '2026-01-15')
+
+    def test_invalid_add_and_edit_redirect_with_error(self):
+        from app.models.finance import BankTransaction
+        r = self.post_tx('DEPOSIT', -5)
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(BankTransaction.objects.count(), 0)
+        self.post_tx('DEPOSIT', 500)
+        tx = BankTransaction.objects.get()
+        r = self.client.post(reverse('edit_banktransaction_page', args=[tx.pk]), {'amount': -1})
+        self.assertEqual(r.status_code, 302)                      # was 500
+        r = self.client.post(reverse('edit_bankaccount_page', args=[self.account.pk]), {})
+        self.assertEqual(r.status_code, 302)                      # was 500
+
+    def test_delete_needs_post(self):
+        from app.models.finance import BankAccount
+        self.assertEqual(self.client.get(reverse('delete_bankaccount_page', args=[self.account.pk])).status_code, 405)
+        self.client.post(reverse('delete_bankaccount_page', args=[self.account.pk]))
+        self.assertFalse(BankAccount.objects.exists())
+
+
+class CustomerPaymentListTests(TestCase):
+    """The sidebar Payments link pointed nowhere; it now opens a payments list."""
+
+    def test_payments_page_lists_payments(self):
+        from app.models.customers import Customer, Payment
+        from app.models.finance import PaymentMethod
+        user = User.objects.create_superuser('c', 'c@example.com', 'pw')
+        self.client.force_login(user)
+        store = StoreLocation.objects.create(name='Main')
+        cust = Customer.objects.create(name='Jane')
+        cash = PaymentMethod.objects.create(name='Cash')
+        Payment.objects.create(customer=cust, amount=12500, payment_method=cash, store=store, reference='R-1')
+        r = self.client.get(reverse('customer_payment_list'))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, 'Jane')
+        self.assertContains(r, '12,500')
+        self.assertContains(self.client.get(reverse('index_page')), reverse('customer_payment_list'))
+
+
+class SupplierPayablesTests(TestCase):
+    """Supplier payments, balances, statements and payables aging (app/services/payables.py)."""
+
+    def setUp(self):
+        from app.models.finance import PaymentMethod
+        self.user = User.objects.create_superuser('s', 's@example.com', 'pw')
+        self.client.force_login(self.user)
+        self.store = StoreLocation.objects.create(name='Main')
+        self.cash = PaymentMethod.objects.create(name='Cash', is_default=True)
+        self.supplier = Supplier.objects.create(name='Acme', payment_terms='Net 30')
+        self.po1 = self.order(60000, days_ago=40)
+        self.po2 = self.order(50000, days_ago=10)
+
+    def order(self, total, days_ago=0, status='RECEIVED', paid=0, supplier=None):
+        from datetime import timedelta
+        from django.utils import timezone
+        po = PurchaseOrder.objects.create(supplier=supplier or self.supplier, store=self.store, status=status,
+                                          recorded_by='s', total_cost=total, amount_paid=paid)
+        PurchaseOrder.objects.filter(pk=po.pk).update(purchase_date=timezone.localdate() - timedelta(days=days_ago))
+        po.refresh_from_db()
+        return po
+
+    def pay(self, amount, **kw):
+        from app.services.payables import record_supplier_payment
+        return record_supplier_payment(self.supplier, amount, self.cash, store=self.store, **kw)
+
+    def due(self, po):
+        from app.services.payables import orders_with_payments
+        return orders_with_payments().get(pk=po.pk).balance_due
+
+    def test_payment_goes_to_oldest_orders_first(self):
+        from app.models.finance import CashFlow
+        from app.services.payables import supplier_balance
+        p = self.pay(80000)
+        self.assertEqual([(a.purchase_order_id, a.amount) for a in p.allocations.order_by('id')],
+                         [(self.po1.pk, 60000), (self.po2.pk, 20000)])
+        self.assertEqual(self.due(self.po1), 0)
+        self.assertEqual(self.due(self.po2), 30000)
+        self.assertEqual(supplier_balance(self.supplier), 30000)
+        cf = CashFlow.objects.get(source='supplier_payment', source_id=p.pk)
+        self.assertEqual((cf.amount, cf.transaction_type, cf.payment_method), (-80000, 'SUPPLIER_PAYMENT', self.cash))
+
+    def test_payment_to_a_chosen_order(self):
+        p = self.pay(10000, purchase_order=self.po2)
+        self.assertEqual(list(p.allocations.values_list('purchase_order_id', flat=True)), [self.po2.pk])
+        self.assertEqual(self.due(self.po1), 60000)
+
+    def test_overpayment_is_kept_as_advance(self):
+        from app.services.payables import supplier_balance
+        p = self.pay(150000)
+        self.assertEqual(p.unallocated, 40000)
+        self.assertEqual(supplier_balance(self.supplier), -40000)
+
+    def test_paid_when_ordering_and_pending_orders(self):
+        from app.services.payables import supplier_balance
+        po3 = self.order(30000, paid=20000)                       # paid 20k of 30k when ordering
+        self.assertEqual(self.due(po3), 10000)
+        self.order(90000, status='PENDING', paid=5000)            # deposit on an order not yet received
+        self.assertEqual(supplier_balance(self.supplier), 60000 + 50000 + 30000 - 20000 - 5000)
+
+    def test_order_of_another_supplier_is_refused(self):
+        from django.core.exceptions import ValidationError
+        other = Supplier.objects.create(name='Other')
+        with self.assertRaises(ValidationError):
+            self.pay(1000, purchase_order=self.order(5000, supplier=other))
+
+    def test_deleting_payment_restores_what_is_owed(self):
+        from app.models.finance import CashFlow
+        p = self.pay(60000)
+        self.client.post(reverse('delete_supplier_payment', args=[p.pk]))
+        self.assertEqual(self.due(self.po1), 60000)
+        self.assertFalse(CashFlow.objects.filter(source='supplier_payment').exists())
+
+    def test_aging_uses_payment_terms(self):
+        from app.services.payables import payables_aging
+        self.order(20000, days_ago=75)                            # due 45 days ago
+        row = payables_aging()['rows'][0]
+        self.assertEqual(row['buckets']['not_due'], 50000)       # po2: due in 20 days
+        self.assertEqual(row['buckets']['1_30'], 60000)          # po1: 10 days overdue
+        self.assertEqual(row['buckets']['31_60'], 20000)
+        self.assertEqual(row['balance'], 130000)
+
+    def test_statement_running_balance(self):
+        from app.services.payables import supplier_statement
+        self.pay(70000)
+        st = supplier_statement(self.supplier)
+        self.assertEqual([l['balance'] for l in st['lines']], [60000, 110000, 40000])
+        self.assertEqual(st['closing'], 40000)
+
+    def test_pages(self):
+        r = self.client.post(reverse('supplier_payment_list'), {
+            'supplier': self.supplier.pk, 'purchase_order': self.po2.pk, 'date': '2026-11-01',
+            'amount': '50000', 'payment_method': self.cash.pk, 'store': self.store.pk, 'reference': 'TT-9'})
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(self.due(self.po2), 0)
+        for name, args in (('supplier_payment_list', []), ('payables', []), ('supplier_page', []),
+                           ('supplier_statement', [self.supplier.pk]), ('purchase_order_list', [])):
+            with self.subTest(name=name):
+                r = self.client.get(reverse(name, args=args))
+                self.assertEqual(r.status_code, 200)
+        self.assertContains(self.client.get(reverse('payables')), '60,000')
+        self.assertContains(self.client.get(reverse('supplier_statement', args=[self.supplier.pk])), 'TT-9')
+        self.assertContains(self.client.get(reverse('purchase_order_list')), f'po={self.po1.pk}')
+
+    def test_rebuild_keeps_supplier_payments(self):
+        from app.models.finance import CashFlow
+        from app.services.cash_flows import rebuild_all
+        self.pay(10000)
+        rebuild_all()
+        self.assertEqual(CashFlow.objects.filter(source='supplier_payment').count(), 1)
+
+
+class ReceivablesTests(TestCase):
+    """Debtor aging and customer statements (app/services/receivables.py)."""
+
+    def setUp(self):
+        from app.models.customers import Customer
+        from app.models.finance import PaymentMethod
+        self.user = User.objects.create_superuser('r', 'r@example.com', 'pw')
+        self.client.force_login(self.user)
+        self.store = StoreLocation.objects.create(name='Main')
+        self.other_store = StoreLocation.objects.create(name='Branch')
+        self.cash = PaymentMethod.objects.create(name='Cash', is_default=True)
+        self.jane = Customer.objects.create(name='Jane', phone='0700')
+        self.s1 = self.sale(40000, days_ago=100)
+        self.s2 = self.sale(25000, days_ago=45)
+        self.s3 = self.sale(10000, days_ago=5, store=self.other_store)
+
+    def sale(self, total, days_ago=0, store=None, customer='jane', paid=0):
+        from datetime import timedelta
+        from django.utils import timezone
+        from app.models.customers import CustomerLedger
+        s = Sales.objects.create(store=store or self.store, recorded_by=self.user, total_amount=total,
+                                 amount_paid=paid, balance=total - paid,
+                                 customer=self.jane if customer == 'jane' else customer)
+        day = timezone.localdate() - timedelta(days=days_ago)
+        Sales.objects.filter(pk=s.pk).update(sale_date=day)
+        CustomerLedger.objects.filter(description=f'Sale (Receipt: {s.receipt_no})').update(
+            date=timezone.make_aware(timezone.datetime.combine(day, timezone.datetime.min.time())))
+        s.refresh_from_db()
+        return s
+
+    def pay(self, amount):
+        from app.services.customer_transactions import allocate_bulk_payment_to_sales
+        return allocate_bulk_payment_to_sales(self.jane, amount, self.cash, store=self.store)
+
+    def test_aging_buckets_by_sale_age(self):
+        from app.services.receivables import receivables_aging
+        row = receivables_aging()['rows'][0]
+        self.assertEqual(row['buckets'], {'0_30': 10000, '31_60': 25000, '61_90': 0, '90_plus': 40000})
+        self.assertEqual((row['owed_on_sales'], row['balance'], row['credit'], row['oldest']), (75000, 75000, 0, 100))
+
+    def test_payment_reduces_oldest_and_cancelled_sales_are_left_out(self):
+        from app.services.receivables import receivables_aging
+        self.pay(50000)                                # clears s1 (40k), 10k off s2
+        Sales.objects.filter(pk=self.s3.pk).update(is_cancelled=True)
+        row = receivables_aging()['rows'][0]
+        self.assertEqual(row['buckets']['90_plus'], 0)
+        self.assertEqual(row['buckets']['31_60'], 15000)
+        self.assertEqual(row['owed_on_sales'], 15000)
+
+    def test_unallocated_payment_shows_as_credit(self):
+        from app.models.customers import Payment
+        from app.services.receivables import receivables_aging
+        Payment.objects.create(customer=self.jane, amount=5000, payment_method=self.cash, store=self.store)
+        row = receivables_aging()['rows'][0]
+        self.assertEqual((row['owed_on_sales'], row['credit'], row['balance']), (75000, 5000, 70000))
+
+    def test_store_filter_and_walk_in_row(self):
+        from app.services.receivables import receivables_aging
+        self.sale(3000, customer=None)
+        rows = receivables_aging(store=self.other_store)['rows']
+        self.assertEqual([(r['customer'], r['owed_on_sales']) for r in rows], [(self.jane, 10000)])
+        names = {(r['customer'].name if r['customer'] else None): r['owed_on_sales'] for r in receivables_aging()['rows']}
+        self.assertEqual(names, {'Jane': 75000, None: 3000})
+
+    def test_statement_running_and_opening_balance(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from app.services.receivables import customer_statement
+        self.pay(30000)
+        st = customer_statement(self.jane)
+        self.assertEqual([l['balance'] for l in st['lines']], [40000, 65000, 75000, 45000])
+        self.assertEqual(st['closing'], self.jane.__class__.objects.get(pk=self.jane.pk).balance)
+        st = customer_statement(self.jane, start=timezone.localdate() - timedelta(days=50),
+                                end=timezone.localdate() - timedelta(days=1))
+        self.assertEqual(st['opening'], 40000)
+        self.assertEqual([l['debit'] for l in st['lines']], [25000, 10000])
+        self.assertEqual(st['closing'], 75000)
+
+    def test_pages(self):
+        self.pay(1000)
+        r = self.client.get(reverse('receivables'))
+        self.assertContains(r, 'Jane')
+        self.assertContains(r, '39,000')
+        self.assertEqual(self.client.get(reverse('receivables'), {'store': self.other_store.pk}).status_code, 200)
+        r = self.client.get(reverse('customer_statement', args=[self.jane.pk]), {'start': '2020-01-01'})
+        self.assertContains(r, 'Opening balance')
+        self.assertContains(r, self.s1.receipt_no)
+        self.assertContains(self.client.get(reverse('customer_detail', args=[self.jane.pk])),
+                            reverse('customer_statement', args=[self.jane.pk]))
+        self.assertContains(self.client.get(reverse('index_page')), reverse('receivables'))
+
+
+class ProfitExportTests(TestCase):
+    """The Financial Report's Export CSV / Excel / PDF buttons (app/views/reports/profit_export.py)."""
+
+    def setUp(self):
+        from app.models.expense import Expense, ExpenseCategory
+        self.user = User.objects.create_superuser('p', 'p@example.com', 'pw')
+        self.client.force_login(self.user)
+        store = StoreLocation.objects.create(name='Main')
+        Expense.objects.create(store=store, category=ExpenseCategory.objects.create(name='Rent'),
+                               amount=30000, user='p')
+        from django.utils import timezone
+        today = timezone.localdate()
+        self.q = {'date_range': f'{today:%Y}-01-01 - {today:%Y}-12-31'}
+        self.year = f'{today:%Y}'
+
+    def test_csv_has_statement_lines(self):
+        r = self.client.get(reverse('export_profit_report', args=['csv']), self.q)
+        self.assertEqual(r.status_code, 200)
+        text = r.content.decode('utf-8-sig')
+        self.assertIn('Expense: Rent,-30000', text)
+        self.assertIn('Net profit,-30000', text)
+        self.assertIn(f'filename="profit_and_loss_{self.year}0101_{self.year}1231.csv"', r['Content-Disposition'])
+
+    def test_excel_and_pdf(self):
+        import io
+        import openpyxl
+        r = self.client.get(reverse('export_profit_report', args=['excel']), self.q)
+        ws = openpyxl.load_workbook(io.BytesIO(r.content)).active
+        self.assertIn(('Net profit', -30000, '0.0%'), [row[:3] for row in ws.iter_rows(values_only=True)])
+        r = self.client.get(reverse('export_profit_report', args=['pdf']), self.q)
+        self.assertEqual(r['Content-Type'], 'application/pdf')
+        self.assertTrue(r.content.startswith(b'%PDF'))
+        self.assertEqual(self.client.get('/finance/reports/export/docx/').status_code, 404)
+
+
+class SalesReturnTests(TestCase):
+    """Sales returns (app/services/sales_returns.py)."""
+
+    def setUp(self):
+        from app.models.customers import Customer
+        from app.models.finance import PaymentMethod
+        self.user = User.objects.create_superuser('rt', 'rt@example.com', 'pw')
+        self.client.force_login(self.user)
+        self.piece = UnitOfMeasure.objects.create(name='Piece', abbreviation='pc')
+        self.carton = UnitOfMeasure.objects.create(name='Carton', abbreviation='ctn')
+        self.p = Product.objects.create(name='Sugar')
+        ProductUnitPrice.objects.create(product=self.p, unit=self.piece, conversion_factor=1, price=100)
+        ProductUnitPrice.objects.create(product=self.p, unit=self.carton, conversion_factor=10, price=1000)
+        self.store = StoreLocation.objects.create(name='Alpha')
+        Inventory.objects.create(product=self.p, store=self.store, quantity_in_stock=100)
+        InventoryBatch.objects.create(product=self.p, store=self.store, quantity=100, remaining_quantity=100,
+                                      unit_cost=50)
+        self.cash = PaymentMethod.objects.create(name='Cash', is_default=True)
+        self.jane = Customer.objects.create(name='Jane')
+
+    def sale(self, paid, customer=True, cartons=3):
+        total = cartons * 1000
+        s = Sales.objects.create(store=self.store, recorded_by=self.user, total_amount=total, amount_paid=paid,
+                                 balance=total - paid, payment_method=self.cash,
+                                 customer=self.jane if customer else None)
+        self.item = SalesItem.objects.create(order=s, product=self.p, unit=self.carton, quantity=cartons,
+                                             sale_price=1000)
+        if customer and paid:                            # what recording a sale writes for the payment
+            from app.models.customers import Payment
+            Payment.objects.create(customer=self.jane, amount=paid, payment_method=self.cash,
+                                   reference=s.receipt_no)
+        return s
+
+    def stock(self):
+        return Inventory.objects.get(product=self.p, store=self.store).quantity_in_stock
+
+    def ret(self, sale, qty, restock=True, **kw):
+        from app.services.sales_returns import create_return
+        kw.setdefault('refund_method', self.cash)
+        return create_return(sale, [(self.item, qty, restock)], user='rt', **kw)
+
+    def test_paid_sale_refund_puts_stock_back(self):
+        from app.models.finance import CashFlow
+        sale = self.sale(paid=3000)
+        self.assertEqual(self.stock(), 70)
+        r = self.ret(sale, 1)
+        self.assertEqual((r.total, r.applied_to_sale, r.refund_amount, r.credit_amount), (1000, 0, 1000, 0))
+        self.assertEqual(self.stock(), 80)
+        self.assertTrue(StockMovement.objects.filter(transaction_type='Returned', quantity=10).exists())
+        cf = CashFlow.objects.get(source='sales_return')
+        self.assertEqual((cf.amount, cf.transaction_type), (-1000, 'REFUND'))
+        self.jane.refresh_from_db()
+        self.assertEqual(self.jane.balance, 0)          # ledger: -1000 return, +1000 refund
+
+    def test_unpaid_sale_return_reduces_what_is_owed(self):
+        from app.models.finance import CashFlow
+        sale = self.sale(paid=1000)                      # owes 2000
+        r = self.ret(sale, 1)
+        sale.refresh_from_db()
+        self.assertEqual((r.applied_to_sale, r.refund_amount, sale.balance), (1000, 0, 1000))
+        self.assertFalse(CashFlow.objects.filter(source='sales_return').exists())
+        self.jane.refresh_from_db()
+        self.assertEqual(self.jane.balance, 1000)
+
+    def test_rest_kept_as_credit_and_damaged_not_restocked(self):
+        sale = self.sale(paid=2500)                      # owes 500
+        r = self.ret(sale, 2, restock=False, settle='credit')
+        self.assertEqual((r.applied_to_sale, r.refund_amount, r.credit_amount), (500, 0, 1500))
+        self.assertEqual(self.stock(), 70)
+        self.jane.refresh_from_db()
+        self.assertEqual(self.jane.balance, -1500)
+
+    def test_limits(self):
+        from django.core.exceptions import ValidationError
+        sale = self.sale(paid=3000)
+        self.ret(sale, 2)
+        with self.assertRaises(ValidationError):
+            self.ret(sale, 2)                            # only 1 left
+        walk_in = self.sale(paid=3000, customer=False)
+        with self.assertRaises(ValidationError):
+            self.ret(walk_in, 1, settle='credit')        # no customer to hold credit
+        with self.assertRaises(ValidationError):
+            self.ret(walk_in, 1, refund_method=None)
+
+    def test_delete_undoes_everything(self):
+        from app.models.customers import CustomerLedger
+        from app.models.finance import CashFlow
+        from app.services.sales_returns import delete_return
+        sale = self.sale(paid=1500)
+        r = self.ret(sale, 2)                            # 1500 off the sale, 500 refunded
+        delete_return(r)
+        sale.refresh_from_db()
+        self.jane.refresh_from_db()
+        self.assertEqual((self.stock(), sale.balance, self.jane.balance), (70, 1500, 1500))
+        self.assertFalse(CashFlow.objects.filter(source='sales_return').exists())
+        self.assertFalse(CustomerLedger.objects.filter(description__contains='return').exists())
+
+    def test_profit_nets_out_returns(self):
+        from django.utils import timezone
+        from app.services.profit import profit_and_loss
+        sale = self.sale(paid=3000)
+        self.ret(sale, 1)                                # restocked: revenue -1000, cost -500
+        self.ret(sale, 1, restock=False)                 # damaged: revenue -1000, cost stays
+        po = PurchaseOrder.objects.create(supplier=Supplier.objects.create(name='S'), store=self.store,
+                                          status='PENDING', recorded_by='rt')
+        PurchaseOrderItem.objects.create(order=po, product=self.p, unit=self.carton, quantity=1, unit_cost=500)
+        today = timezone.localdate()
+        pnl = profit_and_loss(today, today)
+        self.assertEqual((pnl['total_revenue'], pnl['total_returns'], pnl['total_cogs']), (1000, 2000, 1000))
+
+    def test_ledger_rebuild_keeps_returns(self):
+        from django.core.management import call_command
+        sale = self.sale(paid=3000)
+        self.ret(sale, 1, settle='credit')               # nothing owed: 1000 credit
+        call_command('rebuild_customer_ledgers', stdout=__import__('io').StringIO())
+        self.jane.refresh_from_db()
+        self.assertEqual(self.jane.balance, -1000)
+
+    def test_pages_and_guards(self):
+        sale = self.sale(paid=3000)
+        self.assertEqual(self.client.get(reverse('sales_return_create', args=[sale.pk])).status_code, 200)
+        r = self.client.post(reverse('sales_return_create', args=[sale.pk]), {
+            f'qty_{self.item.pk}': '1', f'restock_{self.item.pk}': 'on', 'settle': 'refund',
+            'refund_method': self.cash.pk, 'date': '', 'reason': 'Torn bag'})
+        self.assertRedirects(r, reverse('sales_detail', args=[sale.pk]), fetch_redirect_response=False)
+        self.assertEqual(self.stock(), 80)
+        self.assertContains(self.client.get(reverse('sales_return_list')), 'Torn bag')
+        self.assertContains(self.client.get(reverse('sales_detail', args=[sale.pk])), 'RET')
+        self.assertRedirects(self.client.get(reverse('sales_return_list'), {'receipt': sale.receipt_no}),
+                             reverse('sales_return_create', args=[sale.pk]), fetch_redirect_response=False)
+        # a sale with returns can't be cancelled or deleted
+        self.client.post(reverse('cancel_sale', args=[sale.pk]), {'reason': 'x'})
+        self.client.post(reverse('sales_delete_view', args=[sale.pk]))
+        sale.refresh_from_db()
+        self.assertFalse(sale.is_cancelled)
+        self.assertEqual(self.stock(), 80)
+
+
+class ProfitAndLossMenuTests(TestCase):
+    def test_finance_menu_links_profit_and_loss(self):
+        self.client.force_login(User.objects.create_superuser('m', 'm@example.com', 'pw'))
+        r = self.client.get(reverse('index_page'))
+        self.assertContains(r, 'Profit &amp; Loss')
+        self.assertContains(r, reverse('financial_details'))
+        self.assertEqual(self.client.get(reverse('financial_details')).status_code, 200)
+
+
+class AccountingFixture(TestCase):
+    """A store, Sugar costing 60 a piece, cash and mobile money, a customer and a received purchase order."""
+
+    def setUp(self):
+        from app.models.customers import Customer
+        from app.models.finance import PaymentMethod
+        self.user = User.objects.create_superuser('ac', 'ac@example.com', 'pw')
+        self.client.force_login(self.user)
+        self.piece = UnitOfMeasure.objects.create(name='Piece', abbreviation='pc')
+        self.p = Product.objects.create(name='Sugar')
+        ProductUnitPrice.objects.create(product=self.p, unit=self.piece, conversion_factor=1, price=100)
+        self.store = StoreLocation.objects.create(name='Main')
+        self.cash = PaymentMethod.objects.create(name='Cash', is_default=True)
+        self.momo = PaymentMethod.objects.create(name='Mobile Money')
+        self.jane = Customer.objects.create(name='Jane')
+        self.supplier = Supplier.objects.create(name='Acme')
+        # 10 received at 60 each: cost 60 per piece
+        self.po = PurchaseOrder.objects.create(supplier=self.supplier, store=self.store, status='RECEIVED',
+                                               recorded_by='ac', total_cost=600, amount_paid=200,
+                                               payment_method=self.cash)
+        PurchaseOrderItem.objects.create(order=self.po, product=self.p, unit=self.piece, quantity=10, unit_cost=60)
+        # Stock on hand without an opening-stock posting, so inventory starts at the 600 received
+        inv = Inventory.objects.create(product=self.p, store=self.store, quantity_in_stock=0)
+        Inventory.objects.filter(pk=inv.pk).update(quantity_in_stock=10)
+
+    def bal(self, key_or_account):
+        from app.services import accounting as A
+        acc = A.account(key_or_account) if isinstance(key_or_account, str) else key_or_account
+        d, c = A.account_balances().get(acc.pk, (0, 0))
+        return A.signed_balance(acc, d, c)
+
+    def balanced(self):
+        from app.services.accounting import trial_balance
+        tb = trial_balance()
+        self.assertTrue(tb['balanced'], tb)
+        return tb
+
+    def sale(self, qty, price, paid, customer=None, method=None):
+        s = Sales.objects.create(store=self.store, recorded_by=self.user, total_amount=qty * price, amount_paid=paid,
+                                 balance=qty * price - paid, payment_method=method or self.cash, customer=customer)
+        SalesItem.objects.create(order=s, product=self.p, unit=self.piece, quantity=qty, sale_price=price)
+        return s
+
+
+
+class AccountingTests(AccountingFixture):
+    """Double-entry postings (app/services/accounting.py)."""
+
+    def test_purchase_and_supplier_payment(self):
+        from app.services import accounting as A
+        from app.services.payables import record_supplier_payment
+        self.assertEqual(self.bal('inventory'), 600)
+        self.assertEqual(self.bal('payables'), 400)
+        self.assertEqual(self.bal(A.method_account(self.cash)), -200)
+        record_supplier_payment(self.supplier, 400, self.momo, store=self.store)
+        self.assertEqual(self.bal('payables'), 0)
+        self.assertEqual(self.bal(A.method_account(self.momo)), -400)
+        self.balanced()
+
+    def test_credit_sale_cost_and_later_payment(self):
+        from app.services import accounting as A
+        from app.services.customer_transactions import allocate_bulk_payment_to_sales
+        self.sale(4, 100, paid=100, customer=self.jane)
+        self.assertEqual(self.bal('sales'), 400)
+        self.assertEqual(self.bal('cogs'), 240)                  # 4 x 60
+        self.assertEqual(self.bal('inventory'), 360)
+        self.assertEqual(self.bal('receivables'), 300)
+        allocate_bulk_payment_to_sales(self.jane, 300, self.momo, store=self.store)
+        self.assertEqual(self.bal('receivables'), 0)
+        self.assertEqual(self.bal(A.method_account(self.momo)), 300)
+        self.assertEqual(self.bal(A.method_account(self.cash)), -100)   # -200 PO + 100 at sale
+        ar_lines = A.account('receivables').lines.exclude(customer=self.jane)
+        self.assertFalse(ar_lines.exists())                     # every receivable line names Jane
+        self.balanced()
+
+    def test_cancelled_sale_reverses(self):
+        s = self.sale(2, 100, paid=200)
+        s.cancel_sale(self.user, 'mistake')
+        for key, expected in (('sales', 0), ('receivables', 0), ('cogs', 0), ('inventory', 600)):
+            self.assertEqual(self.bal(key), expected, key)
+        self.balanced()
+
+    def test_return_expense_bank_adjustment_opening(self):
+        from app.models.expense import Expense, ExpenseCategory
+        from app.models.finance import BankAccount, BankTransaction
+        from app.services import accounting as A
+        from app.services.sales_returns import create_return
+        s = self.sale(3, 100, paid=300)
+        create_return(s, [(s.items.first(), 1, True)], refund_method=self.cash)
+        self.assertEqual(self.bal('sales_returns'), -100)       # contra income: a debit balance
+        self.assertEqual(self.bal('cogs'), 120)                 # 180 - 60 put back
+        rent = ExpenseCategory.objects.create(name='Rent')
+        Expense.objects.create(store=self.store, category=rent, amount=50, user='ac', payment_method=None)
+        self.assertEqual(self.bal(A.expense_account(rent)), 50)
+        self.assertEqual(self.bal('cash_unrecorded'), -50)
+        bank = BankAccount.objects.create(name='Main', account_number='1', bank_name='X', opening_balance=1000)
+        BankTransaction.objects.create(bank_account=bank, store=self.store, amount=150, transaction_type='DEPOSIT',
+                                       money_source='TILL', user='ac')
+        BankTransaction.objects.create(bank_account=bank, store=self.store, amount=500, transaction_type='DEPOSIT',
+                                       money_source='EXTERNAL', user='ac')
+        BankTransaction.objects.create(bank_account=bank, store=self.store, amount=5, transaction_type='CHARGE',
+                                       user='ac')
+        self.assertEqual(self.bal(A.bank_account_ledger(bank)), 1645)
+        self.assertEqual(self.bal('opening_equity'), 1000)
+        self.assertEqual(self.bal('capital'), 500)
+        self.assertEqual(self.bal('bank_charges'), 5)
+        self.assertEqual(self.bal(A.method_account(self.cash)), -200 + 300 - 100 - 150)
+        StockAdjustment.objects.create(store=self.store, product=self.p, quantity_change=-2, unit_cost=60,
+                                       created_by=self.user, status='applied', reason='Broken')
+        self.assertEqual(self.bal('stock_adjustments'), 120)
+        self.balanced()
+
+    def test_rebuild_matches_live_postings(self):
+        from app.services import accounting as A
+        self.sale(2, 100, paid=50, customer=self.jane)
+        self.sale(1, 100, paid=100, method=self.momo)
+        before = {r['account'].code: (r['debit'], r['credit']) for r in self.balanced()['rows']}
+        A.rebuild_all()
+        after = {r['account'].code: (r['debit'], r['credit']) for r in self.balanced()['rows']}
+        self.assertEqual(before, after)
+
+    def test_manual_entry_rules(self):
+        from datetime import date
+        from django.core.exceptions import ValidationError
+        from app.services import accounting as A
+        cash, capital = A.method_account(self.cash), A.account('capital')
+        with self.assertRaises(ValidationError):
+            A.save_manual_entry([(cash, 100, 0, ''), (capital, 0, 90, '')], date(2026, 1, 1))
+        with self.assertRaises(ValidationError):
+            A.save_manual_entry([(cash, 100, 0, '')], date(2026, 1, 1))
+        entry = A.save_manual_entry([(cash, 100, 0, ''), (capital, 0, 100, '')], date(2026, 1, 1), reference='CAP')
+        self.assertEqual(self.bal('capital'), 100)
+        A.rebuild_all()                                          # manual entries survive a rebuild
+        self.assertEqual(self.bal('capital'), 100)
+        auto = A.account('payables').lines.first().entry
+        self.client.post(reverse('journal_entry_delete', args=[auto.pk]))
+        self.assertTrue(auto.__class__.objects.filter(pk=auto.pk).exists())
+        self.client.post(reverse('journal_entry_delete', args=[entry.pk]))
+        self.assertEqual(self.bal('capital'), 0)
+
+    def test_pages(self):
+        from app.services import accounting as A
+        cash, capital = A.method_account(self.cash), A.account('capital')
+        r = self.client.post(reverse('journal_entry_new'), {
+            'date': '2026-01-02', 'reference': 'OPEN', 'description': 'Opening float', 'line_count': '3',
+            'account_0': cash.pk, 'debit_0': '5000', 'credit_0': '', 'memo_0': '',
+            'account_1': capital.pk, 'debit_1': '', 'credit_1': '5000', 'memo_1': '',
+            'account_2': '', 'debit_2': '', 'credit_2': '', 'memo_2': ''})
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(self.bal('capital'), 5000)
+        for name, args in (('chart_of_accounts', []), ('journal', []), ('trial_balance', []),
+                           ('journal_entry_new', []), ('account_ledger', [cash.pk])):
+            with self.subTest(name=name):
+                self.assertEqual(self.client.get(reverse(name, args=args)).status_code, 200)
+        self.assertContains(self.client.get(reverse('trial_balance')), 'Debits and credits agree')
+        self.assertContains(self.client.get(reverse('journal'), {'source': 'manual'}), 'Opening float')
+        self.client.post(reverse('chart_of_accounts'), {'code': '1500', 'name': 'Equipment', 'type': 'ASSET'})
+        self.assertContains(self.client.get(reverse('chart_of_accounts')), 'Equipment')
+        self.assertContains(self.client.get(reverse('index_page')), reverse('trial_balance'))
+
+
+class FinancialStatementTests(AccountingFixture):
+    """Balance sheet and profit and loss from the journal."""
+
+    def test_profit_and_loss_and_balance_sheet_agree(self):
+        from datetime import date
+        from app.models.expense import Expense, ExpenseCategory
+        from app.services import accounting as A
+        self.sale(4, 100, paid=100, customer=self.jane)                      # Jane owes 300
+        bob = self.jane.__class__.objects.create(name='Bob')
+        self.sale(1, 100, paid=250, customer=bob)                            # Bob paid 150 ahead
+        Expense.objects.create(store=self.store, category=ExpenseCategory.objects.create(name='Rent'),
+                               amount=30, user='ac', payment_method=self.cash)
+        pl = A.income_statement(date(2000, 1, 1), date(2100, 1, 1))
+        self.assertEqual(pl['revenue'], 500)
+        self.assertEqual(pl['cost'], 300)                                   # 5 x 60
+        self.assertEqual(pl['gross_profit'], 200)
+        self.assertEqual(pl['net_profit'], 170)
+        bs = A.balance_sheet()
+        self.assertTrue(bs['balanced'])
+        labels = {r['label']: r['amount'] for r in bs['assets'] + bs['liabilities'] + bs['equity']}
+        self.assertEqual(labels['Accounts receivable'], 300)
+        self.assertEqual(labels['Customer credit (paid in advance)'], 150)
+        self.assertEqual(labels['Accounts payable'], 400)                   # PO 600 less 200 paid
+        self.assertEqual(labels['Profit to date (not yet closed)'], 170)
+        self.assertEqual(labels['Inventory'], 300)
+
+    def test_pages_and_exports(self):
+        self.sale(2, 100, paid=200)
+        r = self.client.get(reverse('balance_sheet'))
+        self.assertContains(r, 'Assets equal liabilities plus equity')
+        r = self.client.get(reverse('income_statement'), {'start': '2000-01-01', 'end': '2100-01-01'})
+        self.assertContains(r, 'Gross profit')
+        self.assertContains(r, '>80<')                                       # 200 - 120
+        for view in ('balance_sheet', 'income_statement'):
+            for fmt, ctype in (('csv', 'text/csv'), ('excel', 'spreadsheetml'), ('pdf', 'application/pdf')):
+                with self.subTest(view=view, fmt=fmt):
+                    r = self.client.get(reverse(view), {'export': fmt})
+                    self.assertEqual(r.status_code, 200)
+                    self.assertIn(ctype, r['Content-Type'])
+        menu = self.client.get(reverse('index_page'))
+        self.assertContains(menu, reverse('income_statement'))
+        self.assertContains(menu, reverse('balance_sheet'))
+
+
+class FinanceControlsTests(AccountingFixture):
+    """Closing date and audit trail (app/services/controls.py)."""
+
+    def setUp(self):
+        super().setUp()
+        from datetime import date, timedelta
+        from app.services import controls
+        self.today = date.today()
+        self.old = self.today - timedelta(days=40)
+        self.closed = self.today - timedelta(days=30)
+        self.controls = controls
+
+    def lock(self):
+        self.controls.set_lock_date(self.closed, 'ac')
+
+    def test_closed_period_refuses_changes(self):
+        from app.models.expense import Expense
+        from app.services.controls import PeriodLocked
+        from django.db import transaction
+        exp = Expense.objects.create(store=self.store, amount=50, user='ac', date=self.old)
+        self.lock()
+        with self.assertRaises(PeriodLocked), transaction.atomic():
+            Expense.objects.create(store=self.store, amount=10, user='ac', date=self.old)
+        exp.amount = 60
+        with self.assertRaises(PeriodLocked), transaction.atomic():
+            exp.save()
+        exp.refresh_from_db()
+        exp.description = 'just a note'                      # not an accounting change
+        exp.save()
+        exp.date = self.today                                # moving it out of the closed period
+        with self.assertRaises(PeriodLocked), transaction.atomic():
+            exp.save()
+        with self.assertRaises(PeriodLocked), transaction.atomic():
+            Expense.objects.get(pk=exp.pk).delete()
+        Expense.objects.create(store=self.store, amount=10, user='ac', date=self.today)   # open period: fine
+
+    def test_refused_change_becomes_a_message(self):
+        """A view hitting the closing date redirects back with the reason (JSON for AJAX calls)."""
+        from django.contrib.messages import get_messages
+        from django.contrib.messages.storage.fallback import FallbackStorage
+        from django.contrib.sessions.backends.db import SessionStore
+        from django.test import RequestFactory
+        from app.middleware import FinanceControlsMiddleware
+        from app.services.controls import PeriodLocked
+        mw = FinanceControlsMiddleware(lambda r: None)
+        request = RequestFactory().post('/expenses/1/delete/', HTTP_REFERER='/expenses/')
+        request.session = SessionStore()
+        request._messages = FallbackStorage(request)
+        r = mw.process_exception(request, PeriodLocked('The books are closed up to 01 Nov 2026.'))
+        self.assertEqual((r.status_code, r.url), (302, '/expenses/'))
+        self.assertIn('books are closed', ' '.join(str(m) for m in get_messages(request)))
+        ajax = RequestFactory().post('/x/', HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        r = mw.process_exception(ajax, PeriodLocked('closed'))
+        self.assertEqual(r.status_code, 400)
+        self.assertIsNone(mw.process_exception(request, ValueError('other errors are left alone')))
+
+    def test_day_to_day_work_on_old_records_still_works(self):
+        from app.services.customer_transactions import allocate_bulk_payment_to_sales
+        s = self.sale(4, 100, paid=100, customer=self.jane)
+        Sales.objects.filter(pk=s.pk).update(sale_date=self.old)
+        self.lock()
+        allocate_bulk_payment_to_sales(self.jane, 300, self.momo, store=self.store)   # paying an old invoice
+        s.refresh_from_db()
+        self.assertEqual(s.balance, 0)
+        s.cancel_sale(self.user, 'customer returned everything')                     # reversal posts today
+        s.refresh_from_db()
+        self.assertTrue(s.is_cancelled)
+        self.assertTrue(self.balanced())
+
+    def test_old_order_received_today_posts_today(self):
+        from app.models.accounting import JournalEntry
+        po = PurchaseOrder.objects.create(supplier=self.supplier, store=self.store, status='PENDING',
+                                          recorded_by='ac', total_cost=120, amount_paid=0)
+        PurchaseOrderItem.objects.create(order=po, product=self.p, unit=self.piece, quantity=2, unit_cost=60)
+        PurchaseOrder.objects.filter(pk=po.pk).update(purchase_date=self.old)
+        self.lock()
+        po.refresh_from_db()
+        po.status = 'RECEIVED'
+        po.save()
+        po.apply_stock_status()
+        entries = {e.date: e for e in JournalEntry.objects.filter(source='purchase', source_id=po.pk)}
+        self.assertIn(self.today, entries)
+        self.assertNotIn(self.old, entries)
+        self.assertTrue(self.balanced())
+
+    def test_manual_entry_in_closed_period(self):
+        from app.services import accounting as A
+        from app.services.controls import PeriodLocked
+        from django.db import transaction
+        self.lock()
+        with self.assertRaises(PeriodLocked), transaction.atomic():
+            A.save_manual_entry([(A.account('suspense'), 5, 0, ''), (A.account('capital'), 0, 5, '')], self.old)
+        A.save_manual_entry([(A.account('suspense'), 5, 0, ''), (A.account('capital'), 0, 5, '')], self.today)
+
+    def test_closing_date_page(self):
+        from app.models.accounting import BooksLock
+        clerk = User.objects.create_user('clerk', 'c@example.com', 'pw')
+        self.client.force_login(clerk)
+        self.assertEqual(self.client.get(reverse('books_lock')).status_code, 403)
+        self.assertEqual(self.client.get(reverse('audit_log')).status_code, 403)
+        self.client.force_login(self.user)
+        self.client.post(reverse('books_lock'), {'lock_date': str(self.today)})       # today is still open
+        self.assertIsNone(BooksLock.objects.filter(pk=1).values_list('lock_date', flat=True).first())
+        self.client.post(reverse('books_lock'), {'lock_date': str(self.closed), 'note': 'Sent to accountant'})
+        self.assertEqual(BooksLock.objects.get(pk=1).lock_date, self.closed)
+        r = self.client.get(reverse('books_lock'))
+        self.assertContains(r, 'Books are closed up to')
+        self.assertContains(r, 'Changes to the closing date')
+        self.client.post(reverse('books_lock'), {'lock_date': ''})
+        self.assertIsNone(BooksLock.objects.get(pk=1).lock_date)
+
+    def test_audit_trail(self):
+        from app.models.accounting import AuditLog
+        from app.models.expense import Expense, ExpenseCategory
+        self.controls.set_current_user(self.user)
+        try:
+            exp = Expense.objects.create(store=self.store, amount=50, user='ac', payment_method=self.cash,
+                                         category=ExpenseCategory.objects.create(name='Fuel'))
+            exp.amount = 75
+            exp.save()
+            exp.save()                                       # nothing changed: no entry
+            exp.delete()
+        finally:
+            self.controls.set_current_user(None)
+        logs = list(AuditLog.objects.filter(model='Expense').order_by('id'))
+        self.assertEqual([l.action for l in logs], ['create', 'update', 'delete'])
+        self.assertEqual({l.username for l in logs}, {'ac'})
+        self.assertEqual(logs[1].changes, {'Amount': ['50', '75']})
+        self.assertEqual(logs[0].changes['Category'][1], 'Fuel')
+        r = self.client.get(reverse('audit_log'), {'model': 'Expense'})
+        self.assertContains(r, '50 &rarr; 75')
+
+
+from django.test import TransactionTestCase  # noqa: E402
+
+
+class ClosingDateRequestTests(TransactionTestCase):
+    """A real request refused by the closing date, in autocommit mode as in production."""
+
+    def test_delete_in_closed_period_is_refused_with_a_message(self):
+        from datetime import date, timedelta
+        from app.models.expense import Expense
+        from app.services import controls
+        user = User.objects.create_superuser('tx', 'tx@example.com', 'pw')
+        self.client.force_login(user)
+        store = StoreLocation.objects.create(name='Main')
+        exp = Expense.objects.create(store=store, amount=50, user='tx', date=date.today() - timedelta(days=40))
+        controls.set_lock_date(date.today() - timedelta(days=30), 'tx')
+        r = self.client.post(reverse('delete_expense_page', args=[exp.pk]), HTTP_REFERER='/expenses/')
+        self.assertEqual((r.status_code, r['Location']), (302, '/expenses/'))
+        self.assertTrue(Expense.objects.filter(pk=exp.pk).exists())
+        self.assertContains(self.client.get(reverse('expense_list')), 'books are closed up to')
+        r = self.client.post(reverse('delete_expense_page', args=[exp.pk]), HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(r.status_code, 400)
+        self.assertTrue(Expense.objects.filter(pk=exp.pk).exists())
 class BlendTests(TestCase):
     """Blends: several products mixed into one bottle at the bottle's fixed price."""
 
@@ -2455,3 +3332,452 @@ class BlendTests(TestCase):
         used = {row['product__name']: (row['used'], row['blends']) for row in r.context['ingredients']}
         self.assertEqual(used, {'Dior Sauvage': (9, 2), 'CK One': (3, 2)})
         self.assertEqual((r.context['total_blends'], r.context['total_revenue']), (2, 50000))
+
+    def test_blend_is_returned_whole_and_not_restocked(self):
+        from app.services.sales_returns import create_return, returnable_lines
+        from app.services import accounting
+        self.record([self.blend((self.dior, 4), (self.ck, 2))], total=25000)
+        sale = Sales.objects.get()
+        lines = returnable_lines(sale)
+        self.assertEqual([l['item'].is_blend for l in lines], [True])     # ingredients not listed
+        create_return(sale, [(lines[0]['item'], 1, True)], refund_method=self.cash)
+        self.assertEqual((self.stock(self.dior), self.stock(self.ck), self.stock(self.bottle)), (496, 498, 9))
+        self.assertFalse(sale.returns.get().items.get().restock)
+        tb = accounting.trial_balance()
+        self.assertEqual(tb['total_debit'], tb['total_credit'])
+
+    def test_blend_sale_posts_its_price_as_revenue(self):
+        from django.db.models import Sum
+        from app.models.accounting import JournalLine
+        from app.services.accounting import account
+        self.record([self.blend((self.dior, 4), (self.ck, 2))], total=25000)
+        sales = JournalLine.objects.filter(account=account('sales')).aggregate(s=Sum('credit'))['s']
+        self.assertEqual(sales, 25000)
+
+
+class VatTests(AccountingFixture):
+    """VAT: prices include VAT; output VAT on sales, input VAT on purchases (app/services/vat.py)."""
+
+    def register(self, rate=18):
+        from app.models.organization import OrganizationSetting
+        org = OrganizationSetting.load()
+        org.vat_registered, org.vat_rate = True, rate
+        org.save()
+
+    def test_no_vat_when_not_registered(self):
+        s = self.sale(2, 118, 236)
+        self.assertIsNone(s.vat_rate)
+        self.assertEqual(s.vat_total, 0)
+        self.assertEqual(self.bal('vat'), 0)
+        self.assertEqual(self.bal('sales'), 236)
+
+    def test_sale_splits_out_its_vat(self):
+        self.register()
+        s = self.sale(2, 118, 236)
+        s.refresh_from_db()
+        self.assertEqual((s.vat_rate, s.vat_total), (18, 36))
+        self.assertEqual((self.bal('sales'), self.bal('vat')), (200, 36))
+        self.balanced()
+        from datetime import timedelta
+        from django.utils import timezone
+        from app.services.profit import profit_and_loss
+        today = timezone.localdate()
+        self.assertEqual(profit_and_loss(today - timedelta(days=1), today)['total_revenue'], 200)
+
+    def test_exempt_product_and_rate_kept_per_sale(self):
+        self.register()
+        Product.objects.filter(pk=self.p.pk).update(vat_exempt=True)
+        self.p.refresh_from_db()
+        self.assertEqual(self.sale(1, 100, 100).vat_total, 0)
+        Product.objects.filter(pk=self.p.pk).update(vat_exempt=False)
+        self.p.refresh_from_db()
+        first = self.sale(1, 118, 118)
+        self.register(rate=10)
+        first.refresh_from_db()
+        self.assertEqual((first.vat_rate, first.vat_total), (18, 18))   # the rate of its day
+        self.assertEqual(self.sale(1, 110, 110).vat_total, 10)
+
+    def test_cancel_and_return_take_the_vat_back(self):
+        from app.services.sales_returns import create_return
+        self.register()
+        s = self.sale(2, 118, 236)
+        create_return(s, [(s.items.get(), 1, True)], refund_method=self.cash)
+        self.assertEqual(self.bal('vat'), 18)
+        s2 = self.sale(1, 118, 118)
+        s2.cancel_sale(self.user, 'test')
+        self.assertEqual(self.bal('vat'), 18)
+        self.balanced()
+
+    def test_purchase_input_vat(self):
+        from app.services import accounting as A
+        self.register()
+        PurchaseOrder.objects.filter(pk=self.po.pk).update(vat_amount=108)
+        self.po.refresh_from_db()
+        self.po.update_total_cost()
+        self.assertEqual(self.po.total_cost, 708)
+        A.sync_purchase(self.po)
+        self.assertEqual((self.bal('inventory'), self.bal('vat'), self.bal('payables')), (600, -108, 508))
+        self.balanced()
+
+    def test_vat_return_page(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from app.services import accounting as A
+        from app.services.vat import vat_return
+        self.register()
+        PurchaseOrder.objects.filter(pk=self.po.pk).update(vat_amount=10)
+        self.po.refresh_from_db()
+        self.po.update_total_cost()
+        A.sync_purchase(self.po)
+        self.sale(2, 118, 236)
+        today = timezone.localdate()
+        r = vat_return(today - timedelta(days=30), today)
+        self.assertEqual((r['output_vat'], r['input_vat'], r['net_vat'], r['owed_after']), (36, 10, 26, 26))
+        page = self.client.get(reverse('vat_return'))
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'VAT payable for the period')
+        self.assertEqual(self.client.get(reverse('vat_return') + '?export=csv').status_code, 200)
+
+    def test_settings_form_checks_the_rate(self):
+        from app.forms.organization_form import OrganizationSettingForm
+        from app.models.organization import OrganizationSetting
+        form = OrganizationSettingForm(instance=OrganizationSetting.load())
+        data = {k: v for k, v in form.initial.items() if k != 'organization_logo' and v is not None}
+        data.update(vat_registered='on', vat_rate='150')
+        form = OrganizationSettingForm(data, instance=OrganizationSetting.load())
+        self.assertFalse(form.is_valid())
+        self.assertIn('vat_rate', form.errors)
+
+
+class CashFlowStatementTests(AccountingFixture):
+    """Cash flow statement from the journal (app/services/cash_flow_statement.py)."""
+
+    def test_flows_explain_the_change_in_cash(self):
+        from datetime import timedelta
+        from app.models.expense import ExpenseCategory
+        from app.models.finance import BankAccount, BankTransaction
+        from django.utils import timezone
+        from app.models.expense import Expense
+        from app.services.cash_flow_statement import cash_flow_statement  # noqa
+        PaymentMethod = type(self.cash)
+        PaymentMethod.objects.create(name='Bank')
+        fuel = ExpenseCategory.objects.create(name='Fuel')
+        self.sale(3, 100, 300)                                        # +300 customers
+        Expense.objects.create(store=self.store, amount=50, user='b', payment_method=self.cash, category=fuel)
+        bank = BankAccount.objects.create(name='Main', account_number='1', bank_name='DFCU')
+        BankTransaction.objects.create(bank_account=bank, store=self.store, amount=1000,
+                                       transaction_type='DEPOSIT', money_source='EXTERNAL', user='b')   # capital
+        BankTransaction.objects.create(bank_account=bank, store=self.store, amount=100,
+                                       transaction_type='DEPOSIT', money_source='TILL', user='b')       # internal
+        today = timezone.localdate()
+        r = cash_flow_statement(today - timedelta(days=30), today)
+        flows = {row['label']: row['amount'] for s in r['sections'] for row in s['rows']}
+        self.maxDiff = None
+        self.assertEqual(flows, {'Received from customers': 300, 'Paid to suppliers': -200,
+                                 'Fuel': -50, "Owner's capital brought in": 1000})
+        self.assertEqual((r['opening_cash'], r['net_change'], r['closing_cash']), (0, 1050, 1050))
+        self.assertTrue(r['balanced'])
+        page = self.client.get(reverse('cash_flow_statement'))
+        self.assertContains(page, 'Cash at the end')
+        self.assertEqual(self.client.get(reverse('cash_flow_statement') + '?export=pdf').status_code, 200)
+
+
+class BankToolsTests(AccountingFixture):
+    """Bank statements, linked transfers, payment purposes and reconciliation (app/services/bank.py)."""
+
+    def setUp(self):
+        super().setUp()
+        from app.models.finance import BankAccount, PaymentMethod
+        PaymentMethod.objects.create(name='Bank')
+        self.dfcu = BankAccount.objects.create(name='DFCU', account_number='1', bank_name='DFCU', opening_balance=1000)
+        self.stanbic = BankAccount.objects.create(name='Stanbic', account_number='2', bank_name='Stanbic')
+
+    def tx(self, bank_account, kind, amount, days_ago=0, **kw):
+        from datetime import timedelta
+        from django.utils import timezone
+        from app.models.finance import BankTransaction
+        return BankTransaction.objects.create(bank_account=bank_account, store=self.store, amount=amount, user='b',
+                                              transaction_type=kind, date=timezone.localdate() - timedelta(days=days_ago),
+                                              **kw)
+
+    def test_statement_running_balance(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from app.services import bank
+        self.tx(self.dfcu, 'DEPOSIT', 500, days_ago=40)
+        self.tx(self.dfcu, 'CHARGE', 20, days_ago=5)
+        self.tx(self.dfcu, 'RECEIPT', 300, days_ago=2)
+        today = timezone.localdate()
+        s = bank.statement(self.dfcu, today - timedelta(days=10), today)
+        self.assertEqual(s['opening'], 1500)
+        self.assertEqual([r['balance'] for r in s['rows']], [1480, 1780])
+        self.assertEqual((s['money_in'], s['money_out'], s['closing']), (300, 20, 1780))
+        r = self.client.get(reverse('bank_statement', args=[self.dfcu.pk]))
+        self.assertContains(r, 'Closing balance')
+        self.assertEqual(self.client.get(reverse('bank_statement', args=[self.dfcu.pk]) + '?export=pdf').status_code, 200)
+
+    def test_transfer_is_one_linked_pair(self):
+        from app.models.finance import BankTransaction
+        from app.services import bank
+        r = self.client.post(reverse('bank_transfer'), {
+            'from_account': self.dfcu.pk, 'to_account': self.stanbic.pk, 'amount': 400,
+            'store': self.store.pk, 'reference': 'TT1'})
+        self.assertEqual(r.status_code, 302)
+        out = BankTransaction.objects.get(transaction_type='TRANSFER_OUT')
+        into = BankTransaction.objects.get(transaction_type='TRANSFER_IN')
+        self.assertEqual((out.transfer_peer, into.transfer_peer), (into, out))
+        self.assertEqual((bank.balance(self.dfcu), bank.balance(self.stanbic)), (600, 400))
+        self.assertEqual(self.bal('transfers_clearing'), 0)
+        self.balanced()
+        # Editing one side moves the other
+        self.client.post(reverse('edit_banktransaction_page', args=[into.pk]), {
+            'bank_account': self.stanbic.pk, 'store': self.store.pk, 'transaction_type': 'TRANSFER_IN',
+            'amount': 450, 'user': 'b', 'reference': 'TT1'})
+        out.refresh_from_db()
+        self.assertEqual(out.amount, 450)
+        # Deleting one deletes both
+        self.client.post(reverse('delete_banktransaction_page', args=[out.pk]))
+        self.assertFalse(BankTransaction.objects.exists())
+
+    def test_payment_posts_to_its_account(self):
+        from app.services import accounting as A
+        self.tx(self.dfcu, 'PAYMENT', 180, account=A.account('vat'))
+        self.tx(self.dfcu, 'PAYMENT', 70)
+        self.assertEqual(self.bal('vat'), -180)          # VAT paid
+        self.assertEqual(self.bal('suspense'), 70)       # purpose not recorded
+        self.balanced()
+
+    def test_reconciliation_needs_zero_difference_and_locks(self):
+        from datetime import timedelta
+        from django.core.exceptions import ValidationError
+        from django.utils import timezone
+        from app.services import bank
+        a = self.tx(self.dfcu, 'DEPOSIT', 500, days_ago=6)
+        b = self.tx(self.dfcu, 'CHARGE', 20, days_ago=4)
+        late = self.tx(self.dfcu, 'RECEIPT', 300, days_ago=0)
+        day = timezone.localdate() - timedelta(days=3)
+        with self.assertRaises(ValidationError):
+            bank.reconcile(self.dfcu, day, 1480, [a.pk])           # difference -20
+        with self.assertRaises(ValidationError):
+            bank.reconcile(self.dfcu, day, 1780, [a.pk, b.pk, late.pk])   # after the statement date
+        rec = bank.reconcile(self.dfcu, day, 1480, [a.pk, b.pk], user='b')
+        self.assertEqual(rec.transactions.count(), 2)
+        r = self.client.post(reverse('delete_banktransaction_page', args=[a.pk]))
+        a.refresh_from_db()                                       # still there: locked
+        self.assertEqual(bank.reconciled_balance(self.dfcu), 1480)
+        with self.assertRaises(ValidationError):
+            bank.reconcile(self.dfcu, day, 1480, [])               # not after the last one
+        page = self.client.get(reverse('bank_reconcile', args=[self.dfcu.pk]),
+                               {'statement_date': timezone.localdate().isoformat(), 'statement_balance': 1780})
+        self.assertContains(page, 'Save reconciliation')
+        self.assertEqual([t.pk for t in page.context['open']], [late.pk])
+        self.client.post(reverse('bank_reconcile_undo', args=[rec.pk]))
+        a.refresh_from_db()
+        self.assertIsNone(a.reconciliation_id)
+
+    def test_reconcile_page_saves(self):
+        from django.utils import timezone
+        a = self.tx(self.dfcu, 'DEPOSIT', 500)
+        r = self.client.post(reverse('bank_reconcile', args=[self.dfcu.pk]), {
+            'statement_date': timezone.localdate().isoformat(), 'statement_balance': '1500', 'tx': [a.pk]})
+        self.assertEqual(r.status_code, 302)
+        a.refresh_from_db()
+        self.assertIsNotNone(a.reconciliation_id)
+
+
+class CreditLimitTests(TestCase):
+    """Customer credit limits on Record / Edit Sale (app/services/receivables.check_credit)."""
+
+    setUp_base = SaleStockUnitConversionTests.setUp
+    sale_post = SaleStockUnitConversionTests.sale_post
+    line = SaleStockUnitConversionTests.line
+    stock = SaleStockUnitConversionTests.stock
+
+    def setUp(self):
+        from app.models.customers import Customer
+        self.setUp_base()
+        self.jane = Customer.objects.create(name='Jane', credit_limit=3000)
+
+    def credit_sale(self, cartons, paid, customer=None, **extra):
+        total = cartons * 1000
+        data = self.sale_post([self.line(self.carton, cartons)], total)
+        data.update(customer=(customer or self.jane).pk, amount_paid=paid, amount_received=paid,
+                    balance=total - paid, **extra)
+        return self.client.post(reverse('record_sale'), data)
+
+    def messages(self, r):
+        return ' '.join(str(m) for m in r.context['messages']) if r.context else ''
+
+    def test_within_limit_is_saved(self):
+        r = self.credit_sale(3, 0)                        # owes 3,000 = the limit
+        self.assertEqual(r.status_code, 302, self.messages(r))
+        self.jane.refresh_from_db()
+        self.assertEqual(self.jane.balance, 3000)
+
+    def test_over_limit_is_refused_until_paid_enough(self):
+        self.credit_sale(2, 0)                            # owes 2,000
+        r = self.credit_sale(2, 0)                        # would owe 4,000
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('over their credit limit of 3,000 by 1,000', self.messages(r))
+        self.assertEqual(Sales.objects.count(), 1)
+        r = self.credit_sale(2, 1000)                     # pays the 1,000 over
+        self.assertEqual(r.status_code, 302, self.messages(r))
+
+    def test_no_credit_customer_must_pay_in_full_and_no_limit_is_free(self):
+        from app.models.customers import Customer
+        cash_only = Customer.objects.create(name='Cash Only', credit_limit=0)
+        open_tab = Customer.objects.create(name='Open Tab')
+        self.assertIn('must be paid in full', self.messages(self.credit_sale(1, 500, customer=cash_only)))
+        self.assertEqual(self.credit_sale(1, 1000, customer=cash_only).status_code, 302)
+        self.assertEqual(self.credit_sale(9, 0, customer=open_tab).status_code, 302)
+
+    def test_admin_can_override(self):
+        r = self.credit_sale(4, 0)
+        self.assertContains(r, 'Allow over the credit limit')   # superuser = admin
+        r = self.credit_sale(4, 0, override_credit_limit='1')
+        self.assertEqual(r.status_code, 302, self.messages(r))
+
+    def test_edit_counts_only_the_change(self):
+        self.credit_sale(3, 0)                            # owes 3,000, at the limit
+        sale = Sales.objects.get()
+        item = sale.items.get()
+        data = self.sale_post([self.line(self.carton, 3, id=item.pk)], 3000, existing=1)
+        data.update(customer=self.jane.pk, amount_paid=0, amount_received=0, balance=3000, note='same')
+        r = self.client.post(reverse('sales_update_view', args=[sale.pk]), data)
+        self.assertEqual(r.status_code, 302, self.messages(r))   # unchanged sale stays allowed
+        data = self.sale_post([self.line(self.carton, 4, id=item.pk)], 4000, existing=1)
+        data.update(customer=self.jane.pk, amount_paid=0, amount_received=0, balance=4000)
+        r = self.client.post(reverse('sales_update_view', args=[sale.pk]), data)
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('credit limit', self.messages(r))
+        item.refresh_from_db()
+        self.assertEqual(item.quantity, 3)                # rolled back
+        self.assertEqual(self.stock(), 70)
+
+    def test_customer_list_edit_keeps_balance_and_active(self):
+        self.credit_sale(2, 0)
+        r = self.client.post(reverse('customer_update', args=[self.jane.pk]),
+                             {'name': 'Jane', 'credit_limit': '5000', 'is_active': 'on'})
+        self.assertEqual(r.status_code, 302)
+        self.jane.refresh_from_db()
+        self.assertEqual((self.jane.balance, self.jane.credit_limit, self.jane.is_active), (2000, 5000, True))
+
+
+class TillFloatTests(TestCase):
+    """A store's till opening float (StoreLocation.opening_float)."""
+
+    setUp = DailyCashSummaryTests.setUp
+    sale = DailyCashSummaryTests.sale
+
+    def test_first_day_opens_with_the_float_and_books_it(self):
+        from app.services import accounting as A
+        from app.services.daily_cash import close_day, compute_day
+        self.sale(500, self.cash)
+        self.store.opening_float = 20000
+        self.store.save()
+        self.assertEqual(compute_day(self.store, self.yesterday).opening, 20000)
+        close_day(self.store, self.yesterday, user=self.admin, counted=20000)
+        self.assertEqual(compute_day(self.store, self.today).expected, 20500)   # opening = yesterday's count
+        cash = A.method_account(self.cash)
+        d, c = A.account_balances().get(cash.pk, (0, 0))
+        self.assertEqual(d - c, 20500)                                        # float + the cash sale
+        self.assertTrue(A.trial_balance()['balanced'])
+
+    def test_changing_the_float_carries_into_saved_days(self):
+        from app.models.finance import DailyCashSummary
+        from app.services.daily_cash import close_day
+        close_day(self.store, self.yesterday)                                # automatic, not counted
+        self.client.force_login(self.admin)
+        self.client.post(reverse('edit_store_page', args=[self.store.pk]),
+                         {'name': 'Alpha', 'is_active': 'on', 'opening_float': '5000'})
+        s = DailyCashSummary.objects.get(store=self.store, date=self.yesterday)
+        self.assertEqual((s.opening_balance, s.closing_balance), (5000, 5000))
+
+    def test_close_day_suggests_what_to_bank(self):
+        self.store.opening_float = 10000
+        self.store.save()
+        self.client.force_login(self.admin)
+        r = self.client.post(reverse('close_day'), {'store_id': self.store.pk, 'date': self.today.isoformat(),
+                                                    'counted_cash': '25000'})
+        self.assertEqual(r.json()['summary']['float'], 10000)
+
+
+class ExpenseReportTests(TestCase):
+    """Expense report (app/services/expense_report.py)."""
+
+    def setUp(self):
+        from datetime import date
+        from app.models.expense import Expense, ExpenseCategory
+        from app.models.finance import PaymentMethod
+        self.user = User.objects.create_superuser('ex', 'e@example.com', 'pw')
+        self.client.force_login(self.user)
+        self.store = StoreLocation.objects.create(name='Main')
+        cash = PaymentMethod.objects.create(name='Cash')
+        fuel = ExpenseCategory.objects.create(name='Fuel')
+        rent = ExpenseCategory.objects.create(name='Rent')
+        for d, cat, amount in [(date(2026, 1, 10), fuel, 100), (date(2026, 2, 5), fuel, 300),
+                               (date(2026, 2, 20), rent, 600), (date(2025, 12, 15), rent, 500)]:
+            Expense.objects.create(store=self.store, category=cat, amount=amount, date=d, user='ex',
+                                   payment_method=cash, description=f'{cat} {d}')
+
+    def test_totals_months_and_previous_period(self):
+        from datetime import date
+        from app.services.expense_report import expense_report
+        r = expense_report(date(2026, 1, 1), date(2026, 2, 28))
+        self.assertEqual((r['total'], r['count']), (1000, 3))
+        cats = {c['name']: (c['total'], c['months'], c['previous']) for c in r['categories']}
+        self.assertEqual(cats['Fuel'], (400, [100, 300], 0))
+        self.assertEqual(cats['Rent'], (600, [0, 600], 500))      # Dec 2025 is in the previous 59 days
+        self.assertEqual(r['month_totals'], [100, 900])
+        self.assertEqual(r['previous_total'], 500)
+        self.assertEqual(r['largest'][0].amount, 600)
+
+    def test_page_and_exports(self):
+        url = reverse('expense_report') + '?start=2026-01-01&end=2026-02-28'
+        page = self.client.get(url)
+        self.assertContains(page, 'By category')
+        self.assertContains(page, 'Fuel')
+        for fmt in ('csv', 'excel', 'pdf'):
+            self.assertEqual(self.client.get(url + f'&export={fmt}').status_code, 200, fmt)
+
+
+class DefaultDataTests(TestCase):
+    """app/fixtures/defaults.json and `manage.py load_defaults`."""
+
+    def counts(self):
+        from django.contrib.auth.models import Group
+        from app.models.expense import ExpenseCategory
+        from app.models.finance import PaymentMethod
+        from app.models.human_resource import Role, RoleModule
+        return [m.objects.count() for m in (PaymentMethod, UnitOfMeasure, ExpenseCategory, StoreLocation,
+                                             Group, Role, RoleModule)]
+
+    def test_fixture_loads_on_an_empty_database(self):
+        from django.core.management import call_command
+        from app.models.finance import PaymentMethod
+        from app.models.human_resource import Role
+        call_command('loaddata', 'defaults', verbosity=0)
+        self.assertTrue(PaymentMethod.objects.filter(name='Cash', is_default=True).exists())
+        self.assertTrue(PaymentMethod.objects.filter(name='Bank').exists())
+        self.assertEqual(set(Role.objects.values_list('name', flat=True)),
+                         {'Admin', 'Manager', 'Accountant', 'Sales', 'Stores'})
+        self.assertEqual(Role.objects.get(name='Admin').group.name, 'Admin')
+        self.assertEqual(len(Role.objects.get(name='Admin').get_module_ids()), 16)
+        self.assertEqual(StoreLocation.objects.get(is_default=True).branch.name, 'Main Branch')
+
+    def test_load_defaults_adds_only_what_is_missing(self):
+        from io import StringIO
+        from django.core.management import call_command
+        from app.models.finance import PaymentMethod
+        own = PaymentMethod.objects.create(name='Cash', description='ours', is_default=False)
+        PaymentMethod.objects.create(name='Petty cash', is_default=True)
+        call_command('load_defaults', stdout=StringIO())
+        first = self.counts()
+        own.refresh_from_db()
+        self.assertEqual((own.description, own.is_default), ('ours', False))      # left as it was
+        self.assertEqual(PaymentMethod.objects.filter(is_default=True).count(), 1)  # still one default
+        call_command('load_defaults', stdout=StringIO())
+        self.assertEqual(self.counts(), first)                                      # nothing added twice
+        out = StringIO()
+        call_command('load_defaults', '--dry-run', stdout=out)
+        self.assertIn('Would add 0', out.getvalue())

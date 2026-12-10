@@ -1,0 +1,114 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">Reconcile: {{ account.name }}</h4>
+            <h6>{{ account.bank_name }} &middot; {{ account.account_number }} &middot;
+                {% if last %}reconciled to {{ last.statement_date|date:'d M Y' }} at {{ last.statement_balance|floatformat:0|intcomma }}{% else %}never reconciled{% endif %}</h6>
+        </div>
+    </div>
+    <div class="page-btn d-flex gap-2">
+        <a href="{% url 'bank_statement' account.pk %}" class="btn btn-outline-secondary">Statement</a>
+        <a href="{% url 'bankaccount_list' %}" class="btn btn-outline-secondary">Bank Accounts</a>
+    </div>
+</div>
+
+<div class="card"><div class="card-body">
+    <p class="text-muted mb-3">Take the bank's statement, enter its closing date and balance, then tick every transaction that appears on it.
+        You can save once the difference is 0. Ticked transactions are then locked.</p>
+    <form method="get" class="d-flex gap-2 align-items-end flex-wrap">
+        <div><label for="rc-date" class="form-label mb-1">Statement date</label>
+            <input type="date" id="rc-date" name="statement_date" value="{{ statement_date|date:'Y-m-d' }}" class="form-control" required></div>
+        <div><label for="rc-bal" class="form-label mb-1">Statement closing balance</label>
+            <input type="number" step="1" id="rc-bal" name="statement_balance" value="{% if statement_balance is not None %}{{ statement_balance|floatformat:0 }}{% endif %}" class="form-control" required></div>
+        <button type="submit" class="btn btn-primary">Show transactions</button>
+    </form>
+</div></div>
+
+{% if statement_date and statement_balance is not None %}
+<form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="statement_date" value="{{ statement_date|date:'Y-m-d' }}">
+    <input type="hidden" name="statement_balance" value="{{ statement_balance|floatformat:0 }}">
+    <div class="card">
+        <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <h5 class="card-title mb-0">Open transactions up to {{ statement_date|date:'d M Y' }}</h5>
+            <div class="d-flex gap-3 align-items-center flex-wrap">
+                <span>Reconciled so far: <strong>{{ start_balance|floatformat:0|intcomma }}</strong></span>
+                <span>Ticked: <strong id="rc-ticked">0</strong></span>
+                <span>Cleared balance: <strong id="rc-cleared">{{ start_balance|floatformat:0|intcomma }}</strong></span>
+                <span>Difference: <strong id="rc-diff" class="text-danger"></strong></span>
+                <button type="submit" id="rc-save" class="btn btn-success" disabled>Save reconciliation</button>
+            </div>
+        </div>
+        <div class="card-body p-0"><div class="table-responsive">
+            <table class="table mb-0">
+                <thead class="thead-light"><tr>
+                    <th class="text-center"><input type="checkbox" class="form-check-input" id="rc-all" aria-label="Tick all"></th>
+                    <th>Date</th><th>Details</th><th>Reference</th><th class="text-end">Money in</th><th class="text-end">Money out</th></tr></thead>
+                <tbody>
+                {% for tx in open %}
+                <tr>
+                    <td class="text-center"><input type="checkbox" class="form-check-input rc-tx" name="tx" value="{{ tx.pk }}"
+                        data-amount="{{ tx.signed_amount|floatformat:0 }}" {% if tx.pk in ticked %}checked{% endif %}
+                        aria-label="Tick {{ tx.description }} of {{ tx.amount|floatformat:0 }}"></td>
+                    <td>{{ tx.date|date:'d M Y' }}</td>
+                    <td>{{ tx.description }}{% if tx.note %}<div class="fs-12 text-muted">{{ tx.note }}</div>{% endif %}</td>
+                    <td>{{ tx.reference|default:'' }}</td>
+                    <td class="text-end text-success">{% if tx.signed_amount > 0 %}{{ tx.amount|floatformat:0|intcomma }}{% endif %}</td>
+                    <td class="text-end text-danger">{% if tx.signed_amount < 0 %}{{ tx.amount|floatformat:0|intcomma }}{% endif %}</td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="6" class="text-muted">No open transactions up to this date.</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div></div>
+    </div>
+</form>
+<p class="text-muted fs-13">Something on the bank statement that isn't here (a charge, interest, a payment)? Add it under Bank Transactions first, then come back.
+The books show a balance of {{ book_balance|floatformat:0|intcomma }} for this account today.</p>
+<script>
+(function () {
+    const start = {{ start_balance|floatformat:0 }};
+    const target = {{ statement_balance|floatformat:0 }};
+    const fmt = n => n.toLocaleString('en-US');
+    const boxes = Array.from(document.querySelectorAll('.rc-tx'));
+    function update() {
+        let cleared = start, n = 0;
+        boxes.forEach(b => { if (b.checked) { cleared += parseInt(b.dataset.amount, 10); n++; } });
+        const diff = target - cleared;
+        document.getElementById('rc-ticked').textContent = n;
+        document.getElementById('rc-cleared').textContent = fmt(cleared);
+        const d = document.getElementById('rc-diff');
+        d.textContent = fmt(diff);
+        d.className = diff === 0 ? 'text-success' : 'text-danger';
+        document.getElementById('rc-save').disabled = diff !== 0;
+    }
+    boxes.forEach(b => b.addEventListener('change', update));
+    const all = document.getElementById('rc-all');
+    if (all) all.addEventListener('change', () => { boxes.forEach(b => b.checked = all.checked); update(); });
+    update();
+})();
+</script>
+{% endif %}
+
+{% if history %}
+<div class="card mt-3"><div class="card-header"><h5 class="card-title mb-0">Past reconciliations</h5></div>
+<div class="card-body p-0"><table class="table mb-0">
+    <thead class="thead-light"><tr><th>Statement date</th><th class="text-end">Balance</th><th class="text-end">Transactions</th><th>By</th><th></th></tr></thead>
+    <tbody>
+    {% for r in history %}
+    <tr><td>{{ r.statement_date|date:'d M Y' }}</td><td class="text-end">{{ r.statement_balance|floatformat:0|intcomma }}</td>
+        <td class="text-end">{{ r.transactions.count }}</td><td>{{ r.reconciled_by }}</td>
+        <td class="text-end">{% if forloop.first %}
+            <form method="post" action="{% url 'bank_reconcile_undo' r.pk %}" class="d-inline">{% csrf_token %}
+                <button type="submit" class="btn btn-sm btn-outline-danger">Undo</button></form>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+</table></div></div>
+{% endif %}
+{% endblock %}

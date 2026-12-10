@@ -24,6 +24,8 @@ from the source records, in two steps per customer.
      * for a cancelled sale, as cancelling does today: ADJUSTMENT credit of
        the total and, if a Payment carries its receipt number, a REFUND debit
        of that payment, on the cancellation date;
+     * for each sales return, its ADJUSTMENT credit and REFUND debit
+       (app/services/sales_returns.py return_ledger_rows);
      * PAYMENT credit of every Payment ("Payment received (Ref: X)", the
        wording the Payment signal uses), on the payment date.
    The stored balance is then recomputed (debits - credits).
@@ -43,7 +45,8 @@ from django.db.models import Sum
 from django.utils import timezone
 
 from app.models.customers import Customer, CustomerLedger, Payment, PaymentAllocation
-from app.models.transactions import Sales
+from app.models.transactions import Sales, SalesReturn
+from app.services.sales_returns import return_ledger_rows
 
 
 class DryRun(Exception):
@@ -72,7 +75,9 @@ class Command(BaseCommand):
         # would be lost, so stop.
         other = (CustomerLedger.objects.exclude(transaction_type__in=['SALE', 'PAYMENT'])
                  .exclude(transaction_type='ADJUSTMENT', description__startswith='Sale cancelled (Receipt: ')
-                 .exclude(transaction_type='REFUND', description__startswith='Refund for cancelled sale (Receipt: '))
+                 .exclude(transaction_type='REFUND', description__startswith='Refund for cancelled sale (Receipt: ')
+                 .exclude(transaction_type='ADJUSTMENT', description__startswith='Sales return ')
+                 .exclude(transaction_type='REFUND', description__startswith='Refund for sales return '))
         if other.exists():
             raise CommandError(f'{other.count()} ledger row(s) are not sale, payment or cancellation '
                                f'rows; not rebuilding, they would be lost.')
@@ -130,6 +135,11 @@ class Command(BaseCommand):
                             if refund:
                                 rows.append((when, 'REFUND', f'Refund for cancelled sale (Receipt: {receipt})',
                                              refund, 0, sale.cancellation_reason or ''))
+                    for ret in SalesReturn.objects.filter(sale__customer=customer).select_related('sale'):
+                        when = ret.created_at if timezone.localtime(ret.created_at).date() == ret.date \
+                            else on_date(ret.date)
+                        for kind, desc, debit, credit, note in return_ledger_rows(ret):
+                            rows.append((when, kind, desc, debit, credit, note))
                     for p in Payment.objects.filter(customer=customer):
                         rows.append((p.payment_date, 'PAYMENT', f'Payment received (Ref: {p.reference})',
                                      0, p.amount, p.note or ''))

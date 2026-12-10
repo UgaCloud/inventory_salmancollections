@@ -1,13 +1,14 @@
 {% extends 'basic/base.html' %}
 {% load static %}
 {% load crispy_forms_tags %}
+{% load humanize %}
 
 {% block content %}
     <div class="page-header">
         <div class="add-item d-flex">
             <div class="page-title">
                 <h4 class="fw-bold">Bank Accounts</h4>
-                <h6>Manage your Bank Accounts</h6>
+                <h6>Total balance across active accounts: <strong>UGX {{ total_balance|floatformat:0|intcomma }}</strong></h6>
             </div>
         </div>
         <div class="page-btn">
@@ -41,7 +42,8 @@
                             <th>Account Name</th>
                             <th>Account Number</th>
                             <th>Bank Name</th>
-                            <th>Opening Balance</th>
+                            <th class="text-end">Opening Balance (UGX)</th>
+                            <th class="text-end">Current Balance (UGX)</th>
                             <th>Status</th>
                             <th>Note</th>
                             <th class="no-sort">Actions</th>
@@ -61,7 +63,8 @@
                                 <td>{{account.name}}</td>
                                 <td>{{account.account_number}}</td>
                                 <td>{{account.bank_name}}</td>
-                                <td>{{account.opening_balance}}</td>
+                                <td class="text-end">{{ account.opening_balance|floatformat:0|intcomma }}</td>
+                                <td class="text-end fw-semibold {% if account.balance < 0 %}text-danger{% endif %}">{{ account.balance|floatformat:0|intcomma }}</td>
                                 <td>
                                     <span class="badge {% if account.is_active %}bg-success-subtle text-success{% else %}bg-danger-subtle text-danger{% endif %}">
                                         {{ account.is_active|yesno:'Active,Inactive' }}
@@ -69,6 +72,10 @@
                                 </td>
                                 <td>{{account.note|default:'-'}}</td>
                                 <td class="action-table-data">
+                                    <div class="d-flex gap-1 mb-1">
+                                        <a href="{% url 'bank_statement' account.id %}" class="btn btn-sm btn-outline-secondary">Statement</a>
+                                        <a href="{% url 'bank_reconcile' account.id %}" class="btn btn-sm btn-outline-primary">Reconcile</a>
+                                    </div>
                                     <div class="edit-delete-action">
                                         <a class="me-2 edit-icon p-2" 
                                            href="#"

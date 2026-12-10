@@ -1401,7 +1401,7 @@ def create_transfer_from_request(request, request_id):
                 created_by=request.user,
                 status='pending',
                 note=f"Created from Transfer Request #{tr.id}",
-                transfer_date=timezone.now().date()
+                transfer_date=timezone.localdate()
             )
             
             for request_item in tr.items.all():

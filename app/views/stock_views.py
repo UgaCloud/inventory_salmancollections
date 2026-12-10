@@ -832,7 +832,9 @@ def pending_transfer_requests_for_approval(request):
 @login_required
 def purchase_order_list(request):
     """List purchase orders"""
-    orders = get_all_orders()
+    from app.services.payables import orders_with_payments
+    # paid_total / balance_due include later supplier payments
+    orders = orders_with_payments(get_all_orders()).select_related('supplier', 'store', 'payment_method')
     form = PurchaseOrderForm()
     
     # Add these lines to get suppliers and stores
@@ -960,6 +962,7 @@ def get_purchase_order_api(request, order_id):
             'note': order.note,
             'total_cost': float(order.total_cost) if order.total_cost else 0,
             'amount_paid': float(order.amount_paid or 0),
+            'vat_amount': float(order.vat_amount or 0),
             'payment_method_id': order.payment_method_id,
         }
         

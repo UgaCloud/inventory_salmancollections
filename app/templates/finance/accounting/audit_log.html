@@ -1,0 +1,73 @@
+{% extends 'basic/base.html' %}
+
+{% block content %}
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">Audit Trail</h4>
+            <h6>Who created, changed or deleted money records, and what changed. {{ page.paginator.count }} record{{ page.paginator.count|pluralize }}.</h6>
+        </div>
+    </div>
+    <div class="page-btn"><a href="{% url 'books_lock' %}" class="btn btn-outline-secondary">Closing Date</a></div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <form method="get" class="row g-2 align-items-end">
+            <div class="col-sm-6 col-md-2"><label for="al-start" class="form-label">From</label>
+                <input type="date" id="al-start" name="start" value="{{ filters.start }}" class="form-control"></div>
+            <div class="col-sm-6 col-md-2"><label for="al-end" class="form-label">To</label>
+                <input type="date" id="al-end" name="end" value="{{ filters.end }}" class="form-control"></div>
+            <div class="col-sm-6 col-md-2"><label for="al-model" class="form-label">Record</label>
+                <select id="al-model" name="model" class="form-select"><option value="">All</option>
+                    {% for m in models %}<option value="{{ m }}" {% if filters.model == m %}selected{% endif %}>{{ m }}</option>{% endfor %}</select></div>
+            <div class="col-sm-6 col-md-1"><label for="al-action" class="form-label">Action</label>
+                <select id="al-action" name="action" class="form-select"><option value="">All</option>
+                    {% for v, l in actions %}<option value="{{ v }}" {% if filters.action == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+            <div class="col-sm-6 col-md-2"><label for="al-user" class="form-label">User</label>
+                <select id="al-user" name="user" class="form-select"><option value="">Everyone</option>
+                    {% for u in users %}<option value="{{ u }}" {% if filters.user == u %}selected{% endif %}>{{ u }}</option>{% endfor %}</select></div>
+            <div class="col-sm-6 col-md-2"><label for="al-q" class="form-label">Record name or id</label>
+                <input type="search" id="al-q" name="q" value="{{ filters.q }}" class="form-control"></div>
+            <div class="col-md-1 d-flex gap-2"><button type="submit" class="btn btn-primary">Filter</button></div>
+        </form>
+    </div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table mb-0">
+                <thead class="thead-light"><tr><th style="width:140px">When</th><th>Who</th><th>Action</th><th>Record</th><th>Changes</th></tr></thead>
+                <tbody>
+                {% for log in page %}
+                <tr>
+                    <td>{{ log.created_at|date:'d M Y H:i' }}</td>
+                    <td>{{ log.username }}</td>
+                    <td><span class="badge {% if log.action == 'delete' %}bg-danger{% elif log.action == 'create' %}bg-success{% else %}bg-warning text-dark{% endif %}">{{ log.get_action_display }}</span></td>
+                    <td>{{ log.model }}<div class="fs-12 text-muted">{{ log.object_repr }} (#{{ log.object_id }})</div></td>
+                    <td class="fs-13">
+                        {% for field, values in log.changes.items %}
+                        <div><span class="text-muted">{{ field }}:</span>
+                            {% if log.action == 'update' %}{{ values.0|default_if_none:'(none)' }} &rarr; {{ values.1|default_if_none:'(none)' }}
+                            {% elif log.action == 'create' %}{{ values.1|default_if_none:'' }}
+                            {% else %}{{ values.0|default_if_none:'' }}{% endif %}</div>
+                        {% empty %}<span class="text-muted">-</span>
+                        {% endfor %}
+                    </td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="5" class="text-center text-muted py-4">Nothing recorded{% if filters.model or filters.user or filters.q or filters.start or filters.end or filters.action %} for these filters{% else %} yet: changes are logged from now on{% endif %}.</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    {% if page.has_other_pages %}
+    <div class="card-footer d-flex justify-content-between align-items-center">
+        <span class="fs-13 text-muted">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+        <div class="d-flex gap-2">
+            {% if page.has_previous %}<a class="btn btn-sm btn-outline-secondary" href="?{{ query }}&page={{ page.previous_page_number }}">Previous</a>{% endif %}
+            {% if page.has_next %}<a class="btn btn-sm btn-outline-secondary" href="?{{ query }}&page={{ page.next_page_number }}">Next</a>{% endif %}
+        </div>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

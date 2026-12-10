@@ -59,7 +59,8 @@
                                 <td><a href="{% url 'customer_detail' customer.pk %}">{{ customer.name }}</a></td>
                                 <td style="max-width: 180px; min-width: 120px; white-space: normal; word-break: break-word;">{{ customer.email }} - ({{ customer.phone }})</td>
                                 <td style="max-width: 220px; min-width: 120px; white-space: normal; word-break: break-word;">{{ customer.company }} - ({{ customer.address }})</td>
-                                <td>{{ customer.balance|floatformat:0|intcomma }}/-</td>
+                                <td data-order="{{ customer.balance|default:0 }}"><a href="{% url 'customer_statement' customer.pk %}" class="{% if customer.balance > 0 %}text-danger{% elif customer.balance < 0 %}text-success{% else %}text-body{% endif %}" title="Open statement">{{ customer.balance|floatformat:0|intcomma }}/-</a>
+                                    {% if customer.credit_limit is not None %}<div class="fs-12 text-muted">limit {{ customer.credit_limit|intcomma }}{% if customer.balance > customer.credit_limit %} <span class="badge bg-danger">over</span>{% endif %}</div>{% endif %}</td>
                                 <td class="action-table-data">
                                     <div class="edit-delete-action">
                                         <a class="me-2 eye-icon p-2" href="{% url 'customer_detail' customer.pk %}">
@@ -115,6 +116,12 @@
                                     <label>Address</label>
                                     <input type="text" name="address" class="form-control">
                                 </div>
+                                <div class="col-md-6 mb-3">
+                                    <label>Credit limit (UGX)</label>
+                                    <input type="number" name="credit_limit" class="form-control" min="0" step="1" placeholder="No limit">
+                                    <div class="form-text">The most they may owe. Empty = no limit; 0 = must pay in full.</div>
+                                </div>
+                                <input type="hidden" name="is_active" value="on">
                             </div>
                             <div class="modal-footer">
                                 <button type="button" class="btn me-2 btn-secondary fs-13 fw-medium p-2 px-3 shadow-none" data-bs-dismiss="modal">Cancel</button>
@@ -185,7 +192,18 @@
                                 </div>
                                 <div class="col-md-12 mb-3">
                                     <label>Address</label>
-                                    <input type="text" name="address" class="form-control" value="{{ customer.address }}">
+                                    <input type="text" name="address" class="form-control" value="{{ customer.address|default:'' }}">
+                                </div>
+                                <div class="col-md-6 mb-3">
+                                    <label>Credit limit (UGX)</label>
+                                    <input type="number" name="credit_limit" class="form-control" min="0" step="1" placeholder="No limit" value="{{ customer.credit_limit|default_if_none:'' }}">
+                                    <div class="form-text">The most they may owe. Empty = no limit; 0 = must pay in full.</div>
+                                </div>
+                                <div class="col-md-6 mb-3 d-flex align-items-center">
+                                    <div class="form-check mt-3">
+                                        <input type="checkbox" name="is_active" class="form-check-input" id="active-{{ customer.pk }}" {% if customer.is_active %}checked{% endif %}>
+                                        <label class="form-check-label" for="active-{{ customer.pk }}">Active</label>
+                                    </div>
                                 </div>
                             </div>
                             <div class="modal-footer">

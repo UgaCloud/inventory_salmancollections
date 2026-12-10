@@ -32,6 +32,15 @@ class OrganizationSetting(SingletonModel):
         default=False, verbose_name='Sell blends',
         help_text='Sell several products mixed into one bottle at a fixed price '
                   '(e.g. perfume blends). Adds Add Blend to Record Sale and a Blends menu.')
+    # VAT: selling prices include VAT; it is taken out of each sale at the
+    # rate in force when the sale is made (app/services/vat.py)
+    vat_registered = models.BooleanField(
+        default=False, verbose_name='VAT registered',
+        help_text='Prices include VAT: the VAT in each sale is set aside for the tax authority, '
+                  'and VAT paid on purchases is claimed back. Adds the VAT Return report.')
+    vat_rate = models.DecimalField(max_digits=5, decimal_places=2, default=18, verbose_name='VAT rate (%)')
+    tin = models.CharField(max_length=30, blank=True, verbose_name='TIN',
+                           help_text='Tax identification number, printed on receipts.')
     
 class Branch(models.Model):
 

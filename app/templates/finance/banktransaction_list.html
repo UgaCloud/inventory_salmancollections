@@ -10,7 +10,10 @@
                 <h6>Manage your Bank Transactions</h6>
             </div>
         </div>
-        <div class="page-btn">
+        <div class="page-btn d-flex gap-2">
+            <a href="#" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#bank-transfer">
+                <i class="ti ti-arrows-exchange me-1"></i>Transfer Between Accounts
+            </a>
             <a href="#" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#add-banktransaction" >
                 <i class="ti ti-circle-plus me-1"></i>Add Bank Transaction
             </a>
@@ -66,12 +69,22 @@
                                     {{tx.get_transaction_type_display}}
                                     {% if tx.transaction_type == 'DEPOSIT' or tx.transaction_type == 'WITHDRAWAL' %}
                                     <div class="fs-12 text-muted">{% if tx.money_source == 'TILL' %}{% if tx.transaction_type == 'DEPOSIT' %}from{% else %}to{% endif %} {{ tx.store.name }} till{% else %}{% if tx.transaction_type == 'DEPOSIT' %}new money in{% else %}taken out of the business{% endif %}{% endif %}</div>
+                                    {% elif tx.transfer_peer_id %}
+                                    <div class="fs-12 text-muted">{% if tx.transaction_type == 'TRANSFER_IN' %}from{% else %}to{% endif %} {{ tx.transfer_peer.bank_account.name }}</div>
+                                    {% elif tx.account_id %}
+                                    <div class="fs-12 text-muted">{{ tx.account.name }}</div>
+                                    {% elif tx.transaction_type == 'PAYMENT' or tx.transaction_type == 'RECEIPT' %}
+                                    <div class="fs-12 text-warning">purpose not recorded</div>
                                     {% endif %}
+                                    {% if tx.reconciliation_id %}<div><span class="badge bg-success-subtle text-success" title="Reconciled with the statement of {{ tx.reconciliation.statement_date|date:'d M Y' }}">reconciled</span></div>{% endif %}
                                 </td>
                                 <td>{{tx.reference|default:'-'}}</td>
                                 <td>{{tx.user}}</td>
                                 <td>{{tx.note|default:'-'}}</td>
                                 <td class="action-table-data">
+                                    {% if tx.reconciliation_id or tx.transfer_peer.reconciliation_id %}
+                                    <span class="fs-12 text-muted" title="Undo the reconciliation to change it"><i class="ti ti-lock"></i> locked</span>
+                                    {% else %}
                                     <div class="edit-delete-action">
                                         <a class="me-2 edit-icon p-2" 
                                            href="#"
@@ -81,12 +94,14 @@
                                            data-bank-account="{{ tx.bank_account.id }}"
                                            data-store="{{ tx.store_id }}"
                                            data-money-source="{{ tx.money_source }}"
-                                           data-date="{{ tx.date }}"
+                                           data-date="{{ tx.date|date:'Y-m-d' }}"
                                            data-amount="{{ tx.amount }}"
                                            data-transaction-type="{{ tx.transaction_type }}"
                                            data-reference="{{ tx.reference }}"
                                            data-user="{{ tx.user }}"
                                            data-note="{{ tx.note }}"
+                                           data-account="{{ tx.account_id|default:'' }}"
+                                           data-transfer="{% if tx.transfer_peer_id %}1{% endif %}"
                                            >
                                             <i data-feather="edit" class="feather-edit"></i>
                                         </a>
@@ -96,6 +111,7 @@
                                             <i data-feather="trash-2" class="feather-trash-2"></i>
                                         </a>
                                     </div>
+                                    {% endif %}
                                 </td>
                             </tr>
                             {% endfor %}
@@ -161,6 +177,27 @@
             </div>
         </div>
     </div>
+    <div class="modal fade" id="bank-transfer">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <form method="post" action="{% url 'bank_transfer' %}">
+                    {% csrf_token %}
+                    <div class="modal-header">
+                        <h4 class="modal-title">Transfer Between Accounts</h4>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <p class="text-muted fs-13">Records the money leaving one account and arriving in the other, linked together: editing or deleting one changes both.</p>
+                        {{ transfer_form|crispy }}
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn btn-primary">Record transfer</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
     <script>
 document.addEventListener('DOMContentLoaded', function() {
     const editButtons = document.querySelectorAll('.edit-icon');
@@ -190,6 +227,11 @@ document.addEventListener('DOMContentLoaded', function() {
             if (noteInput) noteInput.value = btn.getAttribute('data-note');
             if (storeInput) storeInput.value = btn.getAttribute('data-store');
             if (sourceInput) sourceInput.value = btn.getAttribute('data-money-source');
+            const accountInput = form.querySelector('[name="account"]');
+            if (accountInput) accountInput.value = btn.getAttribute('data-account') || '';
+            // One side of a transfer: the accounts and direction stay; the rest is copied to the other side
+            const isTransfer = btn.getAttribute('data-transfer') === '1';
+            [bankAccountInput, transactionTypeInput].forEach(el => { if (el) el.disabled = isTransfer; });
             const modalTitle = modal.querySelector('.modal-header .page-title h4');
             if (modalTitle) modalTitle.textContent = 'Edit Bank Transaction';
             const submitBtn = form.querySelector('button[type="submit"]');
@@ -198,6 +240,7 @@ document.addEventListener('DOMContentLoaded', function() {
     });
     modal.addEventListener('hidden.bs.modal', function () {
         form.reset();
+        [bankAccountInput, transactionTypeInput].forEach(el => { if (el) el.disabled = false; });
         form.action = addUrl;
         const modalTitle = modal.querySelector('.modal-header .page-title h4');
         if (modalTitle) modalTitle.textContent = 'Add Bank Transaction';

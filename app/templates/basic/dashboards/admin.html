@@ -1229,6 +1229,9 @@
           ['<strong>Counted</strong>', '<strong>' + ugx(s.counted) + '</strong>'],
           ['<strong>Difference</strong>', '<strong>' + diffText + '</strong>']
         ]);
+        if (s.float && s.counted != null) {
+          rows.push(['Bank the rest, keeping the ' + ugx(s.float) + ' float', ugx(Math.max(s.counted - s.float, 0))]);
+        }
         var html = '<div class="alert ' + (diff === 0 ? 'alert-success' : 'alert-warning') + ' mb-0">'
           + '<div class="fw-medium mb-2">' + esc(s.store) + ' closed for ' + esc(s.date) + '</div>'
           + '<table class="table table-sm mb-0 bg-transparent" style="max-width:460px">'

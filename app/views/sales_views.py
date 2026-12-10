@@ -69,13 +69,19 @@ def sale_products():
     return Product.objects.filter(is_active=True).prefetch_related(prefetch()).order_by('name')
 
 
-def sale_page_context(form, formset, sale=None, blends_json=''):
+def sale_page_context(form, formset, sale=None, blends_json='', credit_refused=False):
     """Context for the Record/Edit Sale page (sales/record_sales.html)."""
+    from app.models.customers import Customer
     context = {
         'form': form,
         'formset': formset,
         'products': sale_products(),
         'units': UnitOfMeasure.objects.all().order_by('name'),
+        # Customers with a credit limit: owed and limit, for the hint under Customer
+        'customer_credit': {
+            str(c['pk']): {'owed': float(c['balance'] or 0), 'limit': c['credit_limit']}
+            for c in Customer.objects.filter(credit_limit__isnull=False).values('pk', 'balance', 'credit_limit')},
+        'credit_refused': credit_refused,
     }
     if sale is not None:
         context['sale'] = sale
@@ -86,6 +92,32 @@ def sale_page_context(form, formset, sale=None, blends_json=''):
         context['blend_setup'] = blend_service.blend_setup()
         context['blends_json'] = blends_json or ''
     return context
+
+
+class CreditLimitExceeded(Exception):
+    pass
+
+
+def _override_offer(request):
+    """'admin' when the user may tick Allow over the credit limit, else 'staff'."""
+    from app.services.daily_cash import is_admin_user
+    return 'admin' if is_admin_user(request.user) else 'staff'
+
+
+def credit_refusal(request, customer, unpaid, replacing=0):
+    """The credit-limit message if this sale must be refused, else None.
+    Admins can let it through by ticking "Allow over the credit limit"."""
+    from app.services.daily_cash import is_admin_user
+    from app.services.receivables import check_credit
+    problem = check_credit(customer, unpaid, replacing)
+    if problem is None:
+        return None
+    if request.POST.get('override_credit_limit') and is_admin_user(request.user):
+        messages.warning(request, f'Allowed over the credit limit: {problem}')
+        return None
+    if is_admin_user(request.user):
+        problem += ' As an admin you can tick "Allow over the credit limit" and save again.'
+    return problem
 
 
 def show_messages(request, errors):
@@ -114,6 +146,12 @@ def record_sales_view(request):
             total_amount = formset_lines_total(formset) + blend_service.blends_total(blend_specs)
             amount_paid = min(max(amount_paid, 0), total_amount)
             balance = total_amount - amount_paid
+
+            refusal = credit_refusal(request, sale_data.customer, balance)
+            if refusal:
+                messages.error(request, refusal)
+                return render(request, 'sales/record_sales.html',
+                              sale_page_context(form, formset, blends_json=blends_json, credit_refused=_override_offer(request)))
 
             # ---- stock validation (base units, lines and blends together) ----
             has_stock_errors = not validate_sale_lines_stock(
@@ -245,7 +283,7 @@ def update_inventory_batches_after_sale(product, store, quantity_sold):
         product=product,
         store=store,
         remaining_quantity__gt=0
-    ).filter(Q(expiry_date__isnull=True) | Q(expiry_date__gte=timezone.now().date()))
+    ).filter(Q(expiry_date__isnull=True) | Q(expiry_date__gte=timezone.localdate()))
     
     batches = batches.order_by('expiry_date', 'received_date')
     
@@ -288,8 +326,19 @@ def sales_detail_view(request, pk):
                           .select_related('product', 'unit')
                           .prefetch_related('blend_ingredients__product', 'blend_ingredients__unit')),
         'stock_movements': stock_movements,
+        'returns': sale.returns.prefetch_related('items__product', 'items__sale_item__unit'),
     }
     return render(request, 'sales/sales_detail.html', context)
+
+
+def _block_if_returned(request, sale, action):
+    """A sale with returns keeps its lines and totals: returns were measured against them."""
+    refs = list(sale.returns.values_list('reference', flat=True))
+    if refs:
+        messages.error(request, f"Sale #{sale.receipt_no} can't be {action}: it has returns ({', '.join(refs)}). "
+                                f"Delete the returns first, or record a further return instead.")
+        return True
+    return False
 
 
 @login_required
@@ -300,6 +349,8 @@ def sales_update_view(request, pk):
     if sale.is_cancelled:
         messages.error(request, f"Cannot update cancelled sale #{sale.receipt_no}.")
         return redirect('sales_list')
+    if _block_if_returned(request, sale, 'edited'):
+        return redirect('sales_detail', pk=pk)
 
     # The formset edits normal lines only; a blend is kept, removed (whole)
     # or added, never edited in place
@@ -318,6 +369,7 @@ def sales_update_view(request, pk):
         amount_received = int(float(amount_received)) if amount_received not in (None, '') else None
         old_customer_id = sale.customer_id
         old_receipt_no = sale.receipt_no
+        old_unpaid = sale.balance
         
         if form.is_valid() and formset.is_valid() and not blend_errors:
             sale = form.save(commit=False)
@@ -375,12 +427,26 @@ def sales_update_view(request, pk):
                     # Totals from the saved lines; then bring Payment, ledger
                     # and cash flow in line with the edited sale
                     sale.apply_payment(amount_paid, amount_received)
+                    # Credit limit on what the edited sale leaves owing (its
+                    # old unpaid part is already in the customer's balance)
+                    if sale.customer_id:
+                        from app.models.customers import Customer
+                        customer = Customer.objects.get(pk=sale.customer_id)
+                        refusal = credit_refusal(request, customer, sale.balance,
+                                                 replacing=old_unpaid if old_customer_id == sale.customer_id else 0)
+                        if refusal:
+                            raise CreditLimitExceeded(refusal)
                     sync_sale_finance(sale, old_customer_id=old_customer_id)
                     
                     # NOTE: Inventory updates are now handled by signals
                     # When SalesItems are saved/deleted, signals will automatically
                     # update inventory accordingly
                     
+            except CreditLimitExceeded as e:
+                messages.error(request, str(e))
+                return render(request, 'sales/record_sales.html',
+                              sale_page_context(form, formset, sale=sale, blends_json=blends_json,
+                                                credit_refused=_override_offer(request)))
             except Exception as e:
                 messages.error(request, f"Failed to update sale: {e}")
                 return render(request, 'sales/record_sales.html',
@@ -424,6 +490,8 @@ def sales_delete_view(request, pk):
     if sale.is_cancelled:
         messages.error(request, f"Sale #{sale.receipt_no} is cancelled and cannot be deleted.")
         return redirect('sales_detail', pk=pk)
+    if _block_if_returned(request, sale, 'deleted'):
+        return redirect('sales_detail', pk=pk)
 
     receipt_no = sale.receipt_no
     with transaction.atomic():
@@ -445,6 +513,9 @@ def cancel_sale_view(request, pk):
         messages.warning(request, f"Sale #{sale.receipt_no} is already cancelled.")
         return redirect('sales_list')
     
+    if _block_if_returned(request, sale, 'cancelled'):
+        return redirect('sales_detail', pk=pk)
+
     if request.method == 'POST':
         reason = request.POST.get('reason', '').strip()
         

@@ -1,0 +1,138 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+<style>
+@media print { .header, .sidebar, .no-print, #djDebug { display: none !important; } .page-wrapper { margin: 0 !important; padding: 0 !important; } }
+.share-bar { height: 6px; background: #eef0f2; border-radius: 3px; }
+.share-bar > div { height: 6px; background: #fe9f43; border-radius: 3px; }
+</style>
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">Expense Report</h4>
+            <h6>{{ start|date:'d M Y' }} to {{ end|date:'d M Y' }} &middot; {% if store %}{{ store.name }}{% else %}all stores{% endif %}</h6>
+        </div>
+    </div>
+    <div class="page-btn d-flex gap-2 no-print">
+        <a href="{% url 'expense_list' %}?start_date={{ start|date:'Y-m-d' }}&end_date={{ end|date:'Y-m-d' }}{% if store %}&store={{ store.pk }}{% endif %}" class="btn btn-outline-secondary">Expense list</a>
+        <div class="dropdown">
+            <button class="btn btn-primary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">Export</button>
+            <ul class="dropdown-menu dropdown-menu-end">
+                <li><a class="dropdown-item" href="?{{ query }}&export=pdf">PDF</a></li>
+                <li><a class="dropdown-item" href="?{{ query }}&export=excel">Excel</a></li>
+                <li><a class="dropdown-item" href="?{{ query }}&export=csv">CSV</a></li>
+                <li><a class="dropdown-item" href="#" onclick="window.print(); return false;">Print</a></li>
+            </ul>
+        </div>
+    </div>
+</div>
+
+<form method="get" class="d-flex gap-2 align-items-end mb-3 no-print flex-wrap">
+    <div><label for="er-start" class="form-label mb-1">From</label>
+        <input type="date" id="er-start" name="start" value="{{ start|date:'Y-m-d' }}" class="form-control"></div>
+    <div><label for="er-end" class="form-label mb-1">To</label>
+        <input type="date" id="er-end" name="end" value="{{ end|date:'Y-m-d' }}" class="form-control"></div>
+    <div><label for="er-store" class="form-label mb-1">Store</label>
+        <select id="er-store" name="store" class="form-select">
+            <option value="">All stores</option>
+            {% for s in stores %}<option value="{{ s.pk }}" {% if selected_store == s.pk|stringformat:'s' %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+        </select></div>
+    <button type="submit" class="btn btn-primary">Show</button>
+</form>
+
+<div class="row">
+    <div class="col-sm-6 col-xl-3"><div class="card"><div class="card-body">
+        <p class="mb-1 text-muted">Total spent</p><h4>{{ total|floatformat:0|intcomma }}</h4>
+        <p class="fs-12 text-muted mb-0">{{ count }} expense{{ count|pluralize }}</p></div></div></div>
+    <div class="col-sm-6 col-xl-3"><div class="card"><div class="card-body">
+        <p class="mb-1 text-muted">Average per day</p><h4>{{ per_day|floatformat:0|intcomma }}</h4>
+        <p class="fs-12 text-muted mb-0">over {{ days }} day{{ days|pluralize }}</p></div></div></div>
+    <div class="col-sm-6 col-xl-3"><div class="card"><div class="card-body">
+        <p class="mb-1 text-muted">Previous period</p><h4>{{ previous_total|floatformat:0|intcomma }}</h4>
+        <p class="fs-12 text-muted mb-0">{{ previous_start|date:'d M Y' }} to {{ previous_end|date:'d M Y' }}</p></div></div></div>
+    <div class="col-sm-6 col-xl-3"><div class="card"><div class="card-body">
+        <p class="mb-1 text-muted">Change</p>
+        <h4 class="{% if change > 0 %}text-danger{% elif change < 0 %}text-success{% endif %}">{% if change > 0 %}+{% endif %}{{ change|floatformat:0|intcomma }}</h4>
+        <p class="fs-12 text-muted mb-0">{% if change_pct is not None %}{% if change_pct > 0 %}+{% endif %}{{ change_pct|floatformat:1 }}% on the previous period{% else %}nothing spent the period before{% endif %}</p></div></div></div>
+</div>
+
+<div class="card">
+    <div class="card-header"><h5 class="card-title mb-0">By category</h5></div>
+    <div class="card-body p-0"><div class="table-responsive">
+        <table class="table mb-0">
+            <thead class="thead-light"><tr><th>Category</th><th class="text-end">Amount</th><th style="width:22%">Share</th>
+                <th class="text-end">Expenses</th><th class="text-end">Previous period</th><th class="text-end">Change</th></tr></thead>
+            <tbody>
+            {% for c in categories %}
+            <tr>
+                <td>{{ c.name }}</td>
+                <td class="text-end fw-semibold">{{ c.total|floatformat:0|intcomma }}</td>
+                <td>{% if c.share is not None %}<div class="d-flex align-items-center gap-2"><div class="share-bar flex-grow-1"><div style="width: {{ c.share|floatformat:0 }}%"></div></div><span class="fs-12 text-muted">{{ c.share|floatformat:1 }}%</span></div>{% endif %}</td>
+                <td class="text-end">{{ c.count }}</td>
+                <td class="text-end text-muted">{{ c.previous|floatformat:0|intcomma }}</td>
+                <td class="text-end {% if c.change > 0 %}text-danger{% elif c.change < 0 %}text-success{% endif %}">{% if c.change > 0 %}+{% endif %}{{ c.change|floatformat:0|intcomma }}</td>
+            </tr>
+            {% empty %}<tr><td colspan="6" class="text-muted">No expenses in this period.</td></tr>{% endfor %}
+            </tbody>
+            {% if categories %}
+            <tfoot><tr class="table-light fw-bold"><td>Total</td><td class="text-end">{{ total|floatformat:0|intcomma }}</td><td></td>
+                <td class="text-end">{{ count }}</td><td class="text-end">{{ previous_total|floatformat:0|intcomma }}</td>
+                <td class="text-end">{% if change > 0 %}+{% endif %}{{ change|floatformat:0|intcomma }}</td></tr></tfoot>
+            {% endif %}
+        </table>
+    </div></div>
+</div>
+
+{% if categories and months|length > 1 %}
+<div class="card">
+    <div class="card-header"><h5 class="card-title mb-0">By month</h5></div>
+    <div class="card-body p-0"><div class="table-responsive">
+        <table class="table mb-0">
+            <thead class="thead-light"><tr><th>Category</th>{% for m in months %}<th class="text-end">{{ m|date:'M Y' }}</th>{% endfor %}</tr></thead>
+            <tbody>
+            {% for c in categories %}
+            <tr><td>{{ c.name }}</td>{% for v in c.months %}<td class="text-end">{% if v %}{{ v|floatformat:0|intcomma }}{% else %}<span class="text-muted">-</span>{% endif %}</td>{% endfor %}</tr>
+            {% endfor %}
+            </tbody>
+            <tfoot><tr class="table-light fw-bold"><td>Total</td>{% for v in month_totals %}<td class="text-end">{{ v|floatformat:0|intcomma }}</td>{% endfor %}</tr></tfoot>
+        </table>
+    </div></div>
+</div>
+{% endif %}
+
+<div class="row">
+    <div class="col-lg-6">
+        <div class="card"><div class="card-header"><h5 class="card-title mb-0">By store</h5></div>
+        <div class="card-body p-0"><table class="table mb-0">
+            <thead class="thead-light"><tr><th>Store</th><th class="text-end">Amount</th><th class="text-end">Share</th></tr></thead>
+            <tbody>
+            {% for s in by_store %}<tr><td>{{ s.name }}</td><td class="text-end">{{ s.total|floatformat:0|intcomma }}</td><td class="text-end">{{ s.share|floatformat:1 }}%</td></tr>
+            {% empty %}<tr><td colspan="3" class="text-muted">None</td></tr>{% endfor %}
+            </tbody></table></div></div>
+    </div>
+    <div class="col-lg-6">
+        <div class="card"><div class="card-header"><h5 class="card-title mb-0">By payment method</h5></div>
+        <div class="card-body p-0"><table class="table mb-0">
+            <thead class="thead-light"><tr><th>Paid by</th><th class="text-end">Amount</th><th class="text-end">Share</th></tr></thead>
+            <tbody>
+            {% for m in methods %}<tr><td>{{ m.name }}</td><td class="text-end">{{ m.total|floatformat:0|intcomma }}</td><td class="text-end">{{ m.share|floatformat:1 }}%</td></tr>
+            {% empty %}<tr><td colspan="3" class="text-muted">None</td></tr>{% endfor %}
+            </tbody></table></div></div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header"><h5 class="card-title mb-0">Largest expenses</h5></div>
+    <div class="card-body p-0"><div class="table-responsive"><table class="table mb-0">
+        <thead class="thead-light"><tr><th>Date</th><th>Description</th><th>Category</th><th>Store</th><th>Paid by</th><th class="text-end">Amount</th></tr></thead>
+        <tbody>
+        {% for e in largest %}
+        <tr><td>{{ e.date|date:'d M Y' }}</td>
+            <td><a href="{% url 'expense_detail_page' e.pk %}">{{ e.description|default:e.reference|default:'-'|truncatechars:60 }}</a></td>
+            <td>{{ e.category|default:'-' }}</td><td>{{ e.store.name }}</td><td>{{ e.payment_method|default:'-' }}</td>
+            <td class="text-end fw-semibold">{{ e.amount|floatformat:0|intcomma }}</td></tr>
+        {% empty %}<tr><td colspan="6" class="text-muted">No expenses in this period.</td></tr>{% endfor %}
+        </tbody></table></div></div>
+</div>
+{% endblock %}

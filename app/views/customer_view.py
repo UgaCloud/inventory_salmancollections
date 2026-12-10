@@ -82,6 +82,41 @@ def customer_ledger_list_view(request):
     return render(request, 'customers/customer_ledgers.html', context)
 
 @login_required
+def customer_payment_list_view(request):
+    """Every customer payment, newest first, with the sales it paid off."""
+    from datetime import date
+    from django.db.models import Prefetch, Sum
+    from app.models.customers import Payment, PaymentAllocation
+    from app.models.products import StoreLocation
+
+    payments = (Payment.objects
+                .select_related('customer', 'payment_method', 'store')
+                .prefetch_related(Prefetch('allocations',
+                                           queryset=PaymentAllocation.objects.select_related('sale')))
+                .order_by('-payment_date', '-id'))
+
+    start = request.GET.get('start') or ''
+    end = request.GET.get('end') or ''
+    store = request.GET.get('store') or ''
+    try:
+        if start:
+            payments = payments.filter(payment_date__date__gte=date.fromisoformat(start))
+        if end:
+            payments = payments.filter(payment_date__date__lte=date.fromisoformat(end))
+    except ValueError:
+        messages.error(request, 'Dates must be in YYYY-MM-DD format.')
+    if store:
+        payments = payments.filter(store_id=store)
+
+    context = {
+        'payments': payments,
+        'total': payments.aggregate(t=Sum('amount'))['t'] or 0,
+        'stores': StoreLocation.objects.filter(is_active=True).order_by('name'),
+        'filters': {'start': start, 'end': end, 'store': store},
+    }
+    return render(request, 'customers/customer_payments.html', context)
+
+@login_required
 def customer_ledger_detail_view(request, ledger_id):
     import re
     from django.db.models import Q, Sum

@@ -1,3 +1,4 @@
+from django.utils import timezone
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -106,7 +107,7 @@ def user_create_view(request):
                     branch=form.cleaned_data['branch'],
                     department=form.cleaned_data['department'],
                     designation=form.cleaned_data.get('designation'),
-                    date_joined=form.cleaned_data['date_joined'] or date.today(),
+                    date_joined=form.cleaned_data['date_joined'] or timezone.localdate(),
                     address=form.cleaned_data.get('address', ''),
                     is_active=True
                 )

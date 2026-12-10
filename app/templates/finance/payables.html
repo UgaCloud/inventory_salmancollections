@@ -1,0 +1,95 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+    <div class="page-header">
+        <div class="add-item d-flex">
+            <div class="page-title">
+                <h4 class="fw-bold">Payables</h4>
+                <h6>On {{ as_of|date:'Y-m-d' }}: UGX {{ totals.owed_on_orders|floatformat:0|intcomma }} owed on unpaid orders
+                    {% if totals.advance > 0 %}&middot; UGX {{ totals.advance|floatformat:0|intcomma }} paid in advance{% endif %}
+                    &middot; Net {% if totals.balance < 0 %}advance{% else %}owed{% endif %}: <strong>UGX {{ totals.balance|floatformat:0|intcomma|cut:'-' }}</strong></h6>
+            </div>
+        </div>
+        <div class="page-btn d-flex gap-2">
+            <a href="{% url 'supplier_payment_list' %}" class="btn btn-outline-primary">Supplier Payments</a>
+            <a href="{% url 'supplier_payment_list' %}?pay=" class="btn btn-primary"><i class="ti ti-circle-plus me-1"></i>Record Payment</a>
+        </div>
+    </div>
+
+    <div class="row g-3 mb-3">
+        {% for key, label in buckets %}
+        <div class="col-6 col-md">
+            <div class="card h-100 mb-0"><div class="card-body py-3">
+                <div class="fs-13 text-muted">{{ label }}</div>
+                {% for k, v in totals.items %}{% if k == key %}
+                <div class="fs-18 fw-bold {% if key != 'not_due' and v > 0 %}text-danger{% endif %}">UGX {{ v|floatformat:0|intcomma }}</div>
+                {% endif %}{% endfor %}
+            </div></div>
+        </div>
+        {% endfor %}
+    </div>
+
+    <div class="card">
+        <div class="card-header d-flex flex-wrap justify-content-between align-items-end gap-2">
+            <h5 class="card-title mb-0">By supplier</h5>
+            <form method="get" class="d-flex gap-2 align-items-end">
+                <div>
+                    <label for="pay-asof" class="form-label mb-1">As of</label>
+                    <input type="date" id="pay-asof" name="as_of" value="{{ as_of_s }}" class="form-control">
+                </div>
+                <button type="submit" class="btn btn-primary">Show</button>
+            </form>
+        </div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table mb-0">
+                    <thead class="thead-light">
+                        <tr>
+                            <th>Supplier</th>
+                            <th>Terms</th>
+                            {% for key, label in buckets %}<th class="text-end">{{ label }}</th>{% endfor %}
+                            <th class="text-end">Advance</th>
+                            <th class="text-end">Balance (UGX)</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for r in rows %}
+                        <tr>
+                            <td><a href="{% url 'supplier_statement' r.supplier.id %}">{{ r.supplier.name }}</a></td>
+                            <td>{{ r.supplier.payment_terms }}</td>
+                            <td class="text-end">{{ r.buckets.not_due|floatformat:0|intcomma }}</td>
+                            <td class="text-end">{{ r.buckets.1_30|floatformat:0|intcomma }}</td>
+                            <td class="text-end">{{ r.buckets.31_60|floatformat:0|intcomma }}</td>
+                            <td class="text-end">{{ r.buckets.61_90|floatformat:0|intcomma }}</td>
+                            <td class="text-end {% if r.buckets.90_plus > 0 %}text-danger fw-semibold{% endif %}">{{ r.buckets.90_plus|floatformat:0|intcomma }}</td>
+                            <td class="text-end text-success">{% if r.advance > 0 %}-{{ r.advance|floatformat:0|intcomma }}{% endif %}</td>
+                            <td class="text-end fw-bold">{{ r.balance|floatformat:0|intcomma }}</td>
+                            <td class="text-end">{% if r.balance > 0 %}<a href="{% url 'supplier_payment_list' %}?pay={{ r.supplier.id }}" class="btn btn-sm btn-outline-primary">Pay</a>{% endif %}</td>
+                        </tr>
+                        {% empty %}
+                        <tr><td colspan="10" class="text-center text-muted py-4">Nothing is owed to any supplier.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                    {% if rows %}
+                    <tfoot>
+                        <tr class="table-light fw-bold">
+                            <td colspan="2">Total</td>
+                            <td class="text-end">{{ totals.not_due|floatformat:0|intcomma }}</td>
+                            <td class="text-end">{{ totals.1_30|floatformat:0|intcomma }}</td>
+                            <td class="text-end">{{ totals.31_60|floatformat:0|intcomma }}</td>
+                            <td class="text-end">{{ totals.61_90|floatformat:0|intcomma }}</td>
+                            <td class="text-end">{{ totals.90_plus|floatformat:0|intcomma }}</td>
+                            <td class="text-end text-success">{% if totals.advance > 0 %}-{{ totals.advance|floatformat:0|intcomma }}{% endif %}</td>
+                            <td class="text-end">{{ totals.balance|floatformat:0|intcomma }}</td>
+                            <td></td>
+                        </tr>
+                    </tfoot>
+                    {% endif %}
+                </table>
+            </div>
+        </div>
+    </div>
+    <p class="text-muted fs-13">An order is due its supplier's payment terms after its purchase date (for example, Net 30 means 30 days). "Advance" is money paid to a supplier that isn't tied to an unpaid order, such as a deposit on an order not yet received.</p>
+{% endblock %}

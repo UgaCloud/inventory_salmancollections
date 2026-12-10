@@ -3,6 +3,7 @@ The batch layer (InventoryBatch) must always add up to Inventory.quantity_in_sto
 for each product and store. Every change to stock goes through these helpers so
 the two stay in step.
 """
+from django.utils import timezone
 from datetime import date
 
 from django.db.models import Q, Sum
@@ -24,7 +25,7 @@ def draw_down_batches(product, store, quantity, first=None):
     to_remove = int(quantity)
     if to_remove <= 0:
         return 0
-    today = date.today()
+    today = timezone.localdate()
     base = InventoryBatch.objects.select_for_update().filter(product=product, store=store, remaining_quantity__gt=0)
     first_ids = list(first.values_list('id', flat=True)) if first is not None else []
     ordered = list(base.filter(id__in=first_ids).order_by('-received_date', '-id')) if first_ids else []

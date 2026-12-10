@@ -40,6 +40,8 @@ class ProductForm(ModelForm):
             del self.fields['blend_capacity']
             del self.fields['blend_price']
             del self.fields['blend_wholesale_price']
+        if not OrganizationSetting.load().vat_registered:
+            del self.fields['vat_exempt']
         from app.models.products import CompatibilityValue
         from app.services.compatibility import grouped
         values = list(CompatibilityValue.objects.select_related('type'))

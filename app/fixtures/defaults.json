@@ -1,0 +1,838 @@
+[
+  {
+    "model": "app.organizationsetting",
+    "pk": 1,
+    "fields": {
+      "country": "Uganda",
+      "city": "Kampala",
+      "address": "",
+      "postal": "",
+      "website": "",
+      "organization_name": "My Business",
+      "organization_motto": "",
+      "mobile": "",
+      "office_phone_number1": "",
+      "office_phone_number2": "",
+      "organization_logo": "",
+      "app_name": "Inventory",
+      "currency": "UGX",
+      "enable_blends": false,
+      "vat_registered": false,
+      "vat_rate": "18.00",
+      "tin": ""
+    }
+  },
+  {
+    "model": "app.currency",
+    "pk": 1,
+    "fields": {
+      "code": "UGX",
+      "desc": "Ugandan Shillings",
+      "cost": "1"
+    }
+  },
+  {
+    "model": "app.branch",
+    "pk": 1,
+    "fields": {
+      "name": "Main Branch",
+      "location": "Kampala",
+      "contact_person": "Manager",
+      "contact": "",
+      "is_active": true
+    }
+  },
+  {
+    "model": "app.storelocation",
+    "pk": 1,
+    "fields": {
+      "branch": 1,
+      "name": "Main Store",
+      "address": "",
+      "is_active": true,
+      "is_default": true,
+      "opening_float": "0"
+    }
+  },
+  {
+    "model": "app.paymentmethod",
+    "pk": 1,
+    "fields": {
+      "name": "Cash",
+      "description": "Notes and coins received or paid at the till",
+      "is_active": true,
+      "is_default": true
+    }
+  },
+  {
+    "model": "app.paymentmethod",
+    "pk": 2,
+    "fields": {
+      "name": "Mobile Money",
+      "description": "MTN MoMo / Airtel Money",
+      "is_active": true,
+      "is_default": false
+    }
+  },
+  {
+    "model": "app.paymentmethod",
+    "pk": 3,
+    "fields": {
+      "name": "Bank",
+      "description": "Bank deposits, transfers and cheques",
+      "is_active": true,
+      "is_default": false
+    }
+  },
+  {
+    "model": "app.paymentmethod",
+    "pk": 4,
+    "fields": {
+      "name": "Card",
+      "description": "Debit or credit card (POS)",
+      "is_active": true,
+      "is_default": false
+    }
+  },
+  {
+    "model": "app.unitofmeasure",
+    "pk": 1,
+    "fields": {
+      "name": "Piece",
+      "abbreviation": "pc"
+    }
+  },
+  {
+    "model": "app.unitofmeasure",
+    "pk": 2,
+    "fields": {
+      "name": "Box",
+      "abbreviation": "box"
+    }
+  },
+  {
+    "model": "app.unitofmeasure",
+    "pk": 3,
+    "fields": {
+      "name": "Carton",
+      "abbreviation": "ctn"
+    }
+  },
+  {
+    "model": "app.unitofmeasure",
+    "pk": 4,
+    "fields": {
+      "name": "Dozen",
+      "abbreviation": "dz"
+    }
+  },
+  {
+    "model": "app.unitofmeasure",
+    "pk": 5,
+    "fields": {
+      "name": "Pack",
+      "abbreviation": "pk"
+    }
+  },
+  {
+    "model": "app.unitofmeasure",
+    "pk": 6,
+    "fields": {
+      "name": "Pair",
+      "abbreviation": "pr"
+    }
+  },
+  {
+    "model": "app.unitofmeasure",
+    "pk": 7,
+    "fields": {
+      "name": "Set",
+      "abbreviation": "set"
+    }
+  },
+  {
+    "model": "app.unitofmeasure",
+    "pk": 8,
+    "fields": {
+      "name": "Bag",
+      "abbreviation": "bag"
+    }
+  },
+  {
+    "model": "app.unitofmeasure",
+    "pk": 9,
+    "fields": {
+      "name": "Bottle",
+      "abbreviation": "btl"
+    }
+  },
+  {
+    "model": "app.unitofmeasure",
+    "pk": 10,
+    "fields": {
+      "name": "Kilogram",
+      "abbreviation": "kg"
+    }
+  },
+  {
+    "model": "app.unitofmeasure",
+    "pk": 11,
+    "fields": {
+      "name": "Gram",
+      "abbreviation": "g"
+    }
+  },
+  {
+    "model": "app.unitofmeasure",
+    "pk": 12,
+    "fields": {
+      "name": "Litre",
+      "abbreviation": "L"
+    }
+  },
+  {
+    "model": "app.unitofmeasure",
+    "pk": 13,
+    "fields": {
+      "name": "Millilitre",
+      "abbreviation": "ml"
+    }
+  },
+  {
+    "model": "app.unitofmeasure",
+    "pk": 14,
+    "fields": {
+      "name": "Metre",
+      "abbreviation": "m"
+    }
+  },
+  {
+    "model": "app.category",
+    "pk": 1,
+    "fields": {
+      "name": "General",
+      "description": "Products not yet given a category"
+    }
+  },
+  {
+    "model": "app.expensecategory",
+    "pk": 1,
+    "fields": {
+      "name": "Rent",
+      "description": "Shop, store and office rent"
+    }
+  },
+  {
+    "model": "app.expensecategory",
+    "pk": 2,
+    "fields": {
+      "name": "Salaries and Wages",
+      "description": "Staff pay, allowances and casual labour"
+    }
+  },
+  {
+    "model": "app.expensecategory",
+    "pk": 3,
+    "fields": {
+      "name": "Electricity",
+      "description": "Power bills and Yaka tokens"
+    }
+  },
+  {
+    "model": "app.expensecategory",
+    "pk": 4,
+    "fields": {
+      "name": "Water",
+      "description": "Water bills"
+    }
+  },
+  {
+    "model": "app.expensecategory",
+    "pk": 5,
+    "fields": {
+      "name": "Airtime and Internet",
+      "description": "Phone airtime and data bundles"
+    }
+  },
+  {
+    "model": "app.expensecategory",
+    "pk": 6,
+    "fields": {
+      "name": "Transport",
+      "description": "Delivery, boda boda and taxi fares"
+    }
+  },
+  {
+    "model": "app.expensecategory",
+    "pk": 7,
+    "fields": {
+      "name": "Fuel",
+      "description": "Fuel for vehicles and generators"
+    }
+  },
+  {
+    "model": "app.expensecategory",
+    "pk": 8,
+    "fields": {
+      "name": "Repairs and Maintenance",
+      "description": "Repairs to premises and equipment"
+    }
+  },
+  {
+    "model": "app.expensecategory",
+    "pk": 9,
+    "fields": {
+      "name": "Stationery and Printing",
+      "description": "Receipt books, paper and printing"
+    }
+  },
+  {
+    "model": "app.expensecategory",
+    "pk": 10,
+    "fields": {
+      "name": "Packaging",
+      "description": "Bags, wrapping and containers"
+    }
+  },
+  {
+    "model": "app.expensecategory",
+    "pk": 11,
+    "fields": {
+      "name": "Licences and Fees",
+      "description": "Trading licence, permits and local authority fees"
+    }
+  },
+  {
+    "model": "app.expensecategory",
+    "pk": 12,
+    "fields": {
+      "name": "Taxes",
+      "description": "Taxes other than VAT, e.g. presumptive or income tax"
+    }
+  },
+  {
+    "model": "app.expensecategory",
+    "pk": 13,
+    "fields": {
+      "name": "Marketing",
+      "description": "Adverts, posters and promotions"
+    }
+  },
+  {
+    "model": "app.expensecategory",
+    "pk": 14,
+    "fields": {
+      "name": "Security",
+      "description": "Guards and security services"
+    }
+  },
+  {
+    "model": "app.expensecategory",
+    "pk": 15,
+    "fields": {
+      "name": "Cleaning",
+      "description": "Cleaning services and supplies"
+    }
+  },
+  {
+    "model": "app.expensecategory",
+    "pk": 16,
+    "fields": {
+      "name": "Bank and Mobile Money Charges",
+      "description": "Transaction and withdrawal fees"
+    }
+  },
+  {
+    "model": "app.expensecategory",
+    "pk": 17,
+    "fields": {
+      "name": "Miscellaneous",
+      "description": "Anything that fits no other category"
+    }
+  },
+  {
+    "model": "auth.group",
+    "pk": 1,
+    "fields": {
+      "name": "Admin",
+      "permissions": []
+    }
+  },
+  {
+    "model": "app.role",
+    "pk": 1,
+    "fields": {
+      "name": "Admin",
+      "description": "Full access to everything, including users, roles and settings",
+      "is_staff": true,
+      "is_active": true,
+      "is_superuser": true,
+      "department": null,
+      "designation": null,
+      "group": 1,
+      "is_system_role": true,
+      "created": "2026-01-01T00:00:00Z",
+      "updated": "2026-01-01T00:00:00Z"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 1,
+    "fields": {
+      "role": 1,
+      "module_id": 1,
+      "module_name": "Main Menu"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 2,
+    "fields": {
+      "role": 1,
+      "module_id": 2,
+      "module_name": "Inventory"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 3,
+    "fields": {
+      "role": 1,
+      "module_id": 3,
+      "module_name": "Stock"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 4,
+    "fields": {
+      "role": 1,
+      "module_id": 4,
+      "module_name": "Sales"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 5,
+    "fields": {
+      "role": 1,
+      "module_id": 5,
+      "module_name": "Staff"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 6,
+    "fields": {
+      "role": 1,
+      "module_id": 6,
+      "module_name": "Finance"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 7,
+    "fields": {
+      "role": 1,
+      "module_id": 7,
+      "module_name": "User Management"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 8,
+    "fields": {
+      "role": 1,
+      "module_id": 8,
+      "module_name": "Reports"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 9,
+    "fields": {
+      "role": 1,
+      "module_id": 9,
+      "module_name": "Settings"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 10,
+    "fields": {
+      "role": 1,
+      "module_id": 10,
+      "module_name": "Dashboard"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 11,
+    "fields": {
+      "role": 1,
+      "module_id": 11,
+      "module_name": "Batch Management"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 12,
+    "fields": {
+      "role": 1,
+      "module_id": 12,
+      "module_name": "Supplier Management"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 13,
+    "fields": {
+      "role": 1,
+      "module_id": 13,
+      "module_name": "Customer Management"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 14,
+    "fields": {
+      "role": 1,
+      "module_id": 14,
+      "module_name": "Expense Management"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 15,
+    "fields": {
+      "role": 1,
+      "module_id": 15,
+      "module_name": "Role Management"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 16,
+    "fields": {
+      "role": 1,
+      "module_id": 16,
+      "module_name": "Accounting"
+    }
+  },
+  {
+    "model": "auth.group",
+    "pk": 2,
+    "fields": {
+      "name": "Manager",
+      "permissions": []
+    }
+  },
+  {
+    "model": "app.role",
+    "pk": 2,
+    "fields": {
+      "name": "Manager",
+      "description": "Runs the business day to day: stock, sales, staff, finance and reports",
+      "is_staff": true,
+      "is_active": true,
+      "is_superuser": false,
+      "department": null,
+      "designation": null,
+      "group": 2,
+      "is_system_role": true,
+      "created": "2026-01-01T00:00:00Z",
+      "updated": "2026-01-01T00:00:00Z"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 17,
+    "fields": {
+      "role": 2,
+      "module_id": 1,
+      "module_name": "Main Menu"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 18,
+    "fields": {
+      "role": 2,
+      "module_id": 2,
+      "module_name": "Inventory"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 19,
+    "fields": {
+      "role": 2,
+      "module_id": 3,
+      "module_name": "Stock"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 20,
+    "fields": {
+      "role": 2,
+      "module_id": 4,
+      "module_name": "Sales"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 21,
+    "fields": {
+      "role": 2,
+      "module_id": 5,
+      "module_name": "Staff"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 22,
+    "fields": {
+      "role": 2,
+      "module_id": 6,
+      "module_name": "Finance"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 23,
+    "fields": {
+      "role": 2,
+      "module_id": 8,
+      "module_name": "Reports"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 24,
+    "fields": {
+      "role": 2,
+      "module_id": 10,
+      "module_name": "Dashboard"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 25,
+    "fields": {
+      "role": 2,
+      "module_id": 11,
+      "module_name": "Batch Management"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 26,
+    "fields": {
+      "role": 2,
+      "module_id": 12,
+      "module_name": "Supplier Management"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 27,
+    "fields": {
+      "role": 2,
+      "module_id": 13,
+      "module_name": "Customer Management"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 28,
+    "fields": {
+      "role": 2,
+      "module_id": 14,
+      "module_name": "Expense Management"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 29,
+    "fields": {
+      "role": 2,
+      "module_id": 16,
+      "module_name": "Accounting"
+    }
+  },
+  {
+    "model": "auth.group",
+    "pk": 3,
+    "fields": {
+      "name": "Accountant",
+      "permissions": []
+    }
+  },
+  {
+    "model": "app.role",
+    "pk": 3,
+    "fields": {
+      "name": "Accountant",
+      "description": "Money: finance, accounting, expenses, customers, suppliers and reports",
+      "is_staff": false,
+      "is_active": true,
+      "is_superuser": false,
+      "department": null,
+      "designation": null,
+      "group": 3,
+      "is_system_role": true,
+      "created": "2026-01-01T00:00:00Z",
+      "updated": "2026-01-01T00:00:00Z"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 30,
+    "fields": {
+      "role": 3,
+      "module_id": 6,
+      "module_name": "Finance"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 31,
+    "fields": {
+      "role": 3,
+      "module_id": 8,
+      "module_name": "Reports"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 32,
+    "fields": {
+      "role": 3,
+      "module_id": 12,
+      "module_name": "Supplier Management"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 33,
+    "fields": {
+      "role": 3,
+      "module_id": 13,
+      "module_name": "Customer Management"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 34,
+    "fields": {
+      "role": 3,
+      "module_id": 14,
+      "module_name": "Expense Management"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 35,
+    "fields": {
+      "role": 3,
+      "module_id": 16,
+      "module_name": "Accounting"
+    }
+  },
+  {
+    "model": "auth.group",
+    "pk": 4,
+    "fields": {
+      "name": "Sales",
+      "permissions": []
+    }
+  },
+  {
+    "model": "app.role",
+    "pk": 4,
+    "fields": {
+      "name": "Sales",
+      "description": "Records sales and serves customers",
+      "is_staff": false,
+      "is_active": true,
+      "is_superuser": false,
+      "department": null,
+      "designation": null,
+      "group": 4,
+      "is_system_role": true,
+      "created": "2026-01-01T00:00:00Z",
+      "updated": "2026-01-01T00:00:00Z"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 36,
+    "fields": {
+      "role": 4,
+      "module_id": 4,
+      "module_name": "Sales"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 37,
+    "fields": {
+      "role": 4,
+      "module_id": 13,
+      "module_name": "Customer Management"
+    }
+  },
+  {
+    "model": "auth.group",
+    "pk": 5,
+    "fields": {
+      "name": "Stores",
+      "permissions": []
+    }
+  },
+  {
+    "model": "app.role",
+    "pk": 5,
+    "fields": {
+      "name": "Stores",
+      "description": "Receives, moves and counts stock",
+      "is_staff": false,
+      "is_active": true,
+      "is_superuser": false,
+      "department": null,
+      "designation": null,
+      "group": 5,
+      "is_system_role": true,
+      "created": "2026-01-01T00:00:00Z",
+      "updated": "2026-01-01T00:00:00Z"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 38,
+    "fields": {
+      "role": 5,
+      "module_id": 2,
+      "module_name": "Inventory"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 39,
+    "fields": {
+      "role": 5,
+      "module_id": 3,
+      "module_name": "Stock"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 40,
+    "fields": {
+      "role": 5,
+      "module_id": 12,
+      "module_name": "Supplier Management"
+    }
+  }
+]

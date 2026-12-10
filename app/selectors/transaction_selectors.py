@@ -104,7 +104,7 @@ def get_total_sales_per_user(user, date=None):
     """
 
     if date is None:
-        date = timezone.now().date()
+        date = timezone.localdate()
 
     total = (
         Sales.objects
@@ -128,7 +128,7 @@ def get_total_sales():
 
 
 def get_todays_number_of_sales(user=None):
-    today = date.today()
+    today = timezone.localdate()
     qs = Sales.objects.filter(sale_date=today, is_cancelled=False)  
     if user:
         qs = qs.filter(recorded_by=user)
@@ -136,7 +136,7 @@ def get_todays_number_of_sales(user=None):
 
 
 def get_total_payments_received(user=None):
-    today = date.today()
+    today = timezone.localdate()
     qs = Sales.objects.filter(sale_date=today, is_cancelled=False) 
     if user:
         qs = qs.filter(recorded_by=user)
@@ -145,7 +145,7 @@ def get_total_payments_received(user=None):
 
 
 def get_todays_outstanding_balances(user=None):
-    today = date.today()
+    today = timezone.localdate()
     qs = Sales.objects.filter(sale_date=today, is_cancelled=False)  
     if user:
         qs = qs.filter(recorded_by=user)
@@ -154,7 +154,7 @@ def get_todays_outstanding_balances(user=None):
 
 
 def get_todays_fully_paid_sales(user=None):
-    today = date.today()
+    today = timezone.localdate()
     qs = Sales.objects.filter(
         sale_date=today, 
         balance=0, 
@@ -173,7 +173,7 @@ def get_todays_fully_paid_sales(user=None):
 
 
 def get_todays_partially_paid_sales(user=None):
-    today = date.today()
+    today = timezone.localdate()
     qs = Sales.objects.filter(
         sale_date=today,
         balance__gt=0,
@@ -193,7 +193,7 @@ def get_todays_partially_paid_sales(user=None):
 
 
 def get_todays_collection_rate(user=None):
-    today = date.today()
+    today = timezone.localdate()
     qs = Sales.objects.filter(sale_date=today, is_cancelled=False)  # Exclude cancelled
     if user:
         qs = qs.filter(recorded_by=user)
@@ -315,7 +315,7 @@ def get_pending_stock_adjustments():
 
 
 def get_todays_stock_adjustments():
-    today = date.today()
+    today = timezone.localdate()
     return StockAdjustment.objects.filter(created_at__date=today)
 
 

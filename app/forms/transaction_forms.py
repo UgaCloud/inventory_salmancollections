@@ -23,6 +23,12 @@ class PurchaseOrderForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        from app.services.vat import vat_enabled
+        if vat_enabled():
+            self.fields['vat_amount'].required = False
+        else:
+            # No VAT: leave the field out (an order's earlier VAT stays as it was)
+            del self.fields['vat_amount']
         # Make status field use the correct choices
         self.fields['status'].choices = [('PENDING', 'Pending'), ('RECEIVED', 'Received')]
         # Set initial status to PENDING for new orders
@@ -46,6 +52,12 @@ class PurchaseOrderForm(forms.ModelForm):
         elif paid > 0 and not cleaned_data.get('payment_method'):
             self.add_error('payment_method', 'Choose how the supplier was paid.')
         return cleaned_data
+
+    def clean_vat_amount(self):
+        vat = self.cleaned_data.get('vat_amount') or 0
+        if vat < 0:
+            raise forms.ValidationError('VAT cannot be negative.')
+        return vat
 
 class PurchaseOrderItemForm(forms.ModelForm):
     class Meta:
@@ -313,7 +325,7 @@ class TransferRequestForm(forms.ModelForm):
         
         # Validate required date is not in the past
         required_date = cleaned_data.get('required_date')
-        if required_date and required_date < timezone.now().date():
+        if required_date and required_date < timezone.localdate():
             raise forms.ValidationError("Required date cannot be in the past.")
         
         # Validate department is selected

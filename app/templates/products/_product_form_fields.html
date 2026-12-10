@@ -12,5 +12,6 @@
     {% if f.blend_capacity %}<div class="col-md-6">{{ f.blend_capacity|as_crispy_field }}</div>
     <div class="col-md-6">{{ f.blend_price|as_crispy_field }}</div>
     <div class="col-md-6">{{ f.blend_wholesale_price|as_crispy_field }}</div>{% endif %}
+    {% if f.vat_exempt %}<div class="col-md-6 d-flex align-items-center">{{ f.vat_exempt|as_crispy_field }}</div>{% endif %}
     {% if f.compatible_with %}<div class="col-12">{{ f.compatible_with|as_crispy_field }}</div>{% endif %}
 </div>

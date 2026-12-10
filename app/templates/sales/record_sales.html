@@ -47,6 +47,7 @@
                         <div class="d-flex align-items-start">
                             <div style="flex:1;">
                                 {{ form.customer|as_crispy_field }}
+                                <div id="credit-hint" class="fs-12 mb-2" style="margin-top:-8px; display:none;"></div>
                             </div>
                             <div class="ms-2" style="margin-top:30px;">
                                 <button type="button" class="btn btn-outline-primary btn-sm" id="open-add-customer-modal">+ Add Customer</button>
@@ -258,6 +259,12 @@
                 </div>
                 
                 <div class="mt-3">
+                    {% if credit_refused == 'admin' %}
+                    <div class="form-check d-inline-block me-3">
+                        <input class="form-check-input" type="checkbox" name="override_credit_limit" id="override-credit" value="1">
+                        <label class="form-check-label text-danger" for="override-credit">Allow over the credit limit</label>
+                    </div>
+                    {% endif %}
                     <button type="submit" class="btn btn-primary" id="submit-btn">
                         <i class="fas fa-save"></i> {% if sale %}Update Sale{% else %}Save Sale{% endif %}
                     </button>
@@ -1884,4 +1891,34 @@
             });
         }
     </script>
+{{ customer_credit|json_script:"customer-credit" }}
+<script>
+// Credit limit hint under Customer: what they owe, their limit and what this sale would leave owing
+(function () {
+    const credit = JSON.parse(document.getElementById('customer-credit').textContent || '{}');
+    const select = document.getElementById('id_customer');
+    const hint = document.getElementById('credit-hint');
+    const balanceInput = document.getElementById('balance');
+    if (!select || !hint) return;
+    const fmt = n => Math.round(n).toLocaleString('en-US');
+    function update() {
+        const c = credit[select.value];
+        if (!c) { hint.style.display = 'none'; return; }
+        const unpaid = parseFloat(String(balanceInput ? balanceInput.value : '0').replace(/,/g, '')) || 0;
+        const available = Math.max(c.limit - c.owed, 0);
+        let text = c.limit === 0 ? 'No credit: must pay in full.'
+            : `Owes ${fmt(c.owed)} of a ${fmt(c.limit)} credit limit; ${fmt(available)} available.`;
+        const over = unpaid > 0 && unpaid > available;
+        if (over) text += ` This sale leaves ${fmt(unpaid)} unpaid: over the limit.`;
+        hint.textContent = text;
+        hint.className = 'fs-12 mb-2 ' + (over ? 'text-danger fw-semibold' : 'text-muted');
+        hint.style.display = '';
+    }
+    select.addEventListener('change', update);
+    if (window.jQuery) jQuery(select).on('change select2:select', update);
+    // The balance box is filled in by the page's script: check it each second
+    setInterval(update, 1000);
+    update();
+})();
+</script>
 {% endblock %}

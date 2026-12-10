@@ -1,0 +1,79 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+    <div class="page-header">
+        <div class="add-item d-flex">
+            <div class="page-title">
+                <h4 class="fw-bold">Customer Payments</h4>
+                <h6>{{ payments|length }} payment{{ payments|length|pluralize }}, UGX {{ total|floatformat:0|intcomma }} in total</h6>
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header">
+            <form method="get" class="row g-2 align-items-end">
+                <div class="col-sm-6 col-md-3">
+                    <label for="pay-start" class="form-label">From</label>
+                    <input type="date" id="pay-start" name="start" value="{{ filters.start }}" class="form-control">
+                </div>
+                <div class="col-sm-6 col-md-3">
+                    <label for="pay-end" class="form-label">To</label>
+                    <input type="date" id="pay-end" name="end" value="{{ filters.end }}" class="form-control">
+                </div>
+                <div class="col-sm-6 col-md-3">
+                    <label for="pay-store" class="form-label">Store</label>
+                    <select id="pay-store" name="store" class="form-select">
+                        <option value="">All stores</option>
+                        {% for s in stores %}
+                        <option value="{{ s.id }}" {% if filters.store == s.id|stringformat:'s' %}selected{% endif %}>{{ s.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-sm-6 col-md-3 d-flex gap-2">
+                    <button type="submit" class="btn btn-primary">Filter</button>
+                    <a href="{% url 'customer_payment_list' %}" class="btn btn-outline-secondary">Clear</a>
+                </div>
+            </form>
+        </div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table datatable">
+                    <thead class="thead-light">
+                        <tr>
+                            <th>Date</th>
+                            <th>Customer</th>
+                            <th class="text-end">Amount (UGX)</th>
+                            <th>Method</th>
+                            <th>Store</th>
+                            <th>Reference</th>
+                            <th>Paid off</th>
+                            <th>Note</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for p in payments %}
+                        <tr>
+                            <td data-order="{{ p.payment_date|date:'Y-m-d H:i' }}">{{ p.payment_date|date:'Y-m-d H:i' }}</td>
+                            <td><a href="{% url 'customer_detail' p.customer_id %}">{{ p.customer.name }}</a></td>
+                            <td class="text-end" data-order="{{ p.amount }}">{{ p.amount|floatformat:0|intcomma }}</td>
+                            <td>{{ p.payment_method.name|default:'-' }}</td>
+                            <td>{{ p.store.name|default:'-' }}</td>
+                            <td>{{ p.reference|default:'-' }}</td>
+                            <td>
+                                {% for a in p.allocations.all %}
+                                    <span class="badge bg-light text-dark border">{{ a.sale.receipt_no }}: {{ a.amount|floatformat:0|intcomma }}</span>
+                                {% empty %}
+                                    {% if p.reference %}<span class="text-muted">At sale {{ p.reference }}</span>{% else %}<span class="text-muted">Not allocated</span>{% endif %}
+                                {% endfor %}
+                            </td>
+                            <td>{{ p.note|default:'' }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+{% endblock %}

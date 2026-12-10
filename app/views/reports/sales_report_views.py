@@ -59,7 +59,7 @@ def branch_sales_report(request):
 
     # Default date range if not provided
     if not date_from and not date_to:
-        date_to_obj = timezone.now().date()
+        date_to_obj = timezone.localdate()
         date_from_obj = date_to_obj - timedelta(days=30)
         sales = sales.filter(sale_date__gte=date_from_obj, sale_date__lte=date_to_obj)
         date_from = date_from_obj.strftime('%Y-%m-%d')
@@ -482,14 +482,14 @@ def branch_comparison_report(request):
     
     # Default date range
     if not date_from and not date_to:
-        date_to_obj = timezone.now().date()
+        date_to_obj = timezone.localdate()
         date_from_obj = date_to_obj - timedelta(days=30)
     else:
         try:
-            date_from_obj = datetime.strptime(date_from, '%Y-%m-%d').date() if date_from else timezone.now().date() - timedelta(days=30)
-            date_to_obj = datetime.strptime(date_to, '%Y-%m-%d').date() if date_to else timezone.now().date()
+            date_from_obj = datetime.strptime(date_from, '%Y-%m-%d').date() if date_from else timezone.localdate() - timedelta(days=30)
+            date_to_obj = datetime.strptime(date_to, '%Y-%m-%d').date() if date_to else timezone.localdate()
         except ValueError:
-            date_to_obj = timezone.now().date()
+            date_to_obj = timezone.localdate()
             date_from_obj = date_to_obj - timedelta(days=30)
     
     # Get branch performance data

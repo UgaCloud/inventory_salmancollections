@@ -93,9 +93,11 @@
                                            data-bs-target="#add-store"
                                            data-edit-url="{% url 'edit_store_page' store.id %}"
                                            data-store-name="{{ store.name }}"
-                                           data-store-branch="{{ store.branch }}"
+                                           data-store-branch="{{ store.branch_id|default:'' }}"
                                            data-store-address="{{store.address}}"
                                            data-store-is-active="{{store.is_active}}"
+                                           data-store-is-default="{{store.is_default}}"
+                                           data-store-float="{{store.opening_float|floatformat:0}}"
                                            title="Edit">
                                            
                                             <i data-feather="edit" class="feather-edit"></i>
@@ -261,6 +263,10 @@ document.addEventListener('DOMContentLoaded', function() {
             if (nameInput) nameInput.value = btn.getAttribute('data-store-name');
             if (branchInput) branchInput.value = btn.getAttribute('data-store-branch');
             if (addressInput) addressInput.value = btn.getAttribute('data-store-address');
+            const isDefaultInput = form.querySelector('[name="is_default"]');
+            if (isDefaultInput) isDefaultInput.checked = btn.getAttribute('data-store-is-default') === 'True';
+            const floatInput = form.querySelector('[name="opening_float"]');
+            if (floatInput) floatInput.value = btn.getAttribute('data-store-float') || 0;
             if (isActiveInput) {
                 if (btn.getAttribute('data-store-is-active') === 'True' || btn.getAttribute('data-store-is-active') === 'true') {
                     isActiveInput.checked = true;

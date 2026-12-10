@@ -129,3 +129,34 @@ class ModuleAccessMiddleware:
             return None
         from django.core.exceptions import PermissionDenied
         raise PermissionDenied('Your role does not include access to this page.')
+
+
+class FinanceControlsMiddleware:
+    """Records the signed-in user for the audit trail, and turns a change refused by the
+    closing date (app/services/controls.PeriodLocked) into a message instead of an error page."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        from app.services.controls import set_current_user
+        set_current_user(getattr(request, 'user', None))
+        try:
+            return self.get_response(request)
+        finally:
+            set_current_user(None)
+
+    def process_exception(self, request, exception):
+        from django.contrib import messages
+        from django.http import JsonResponse
+        from app.services.controls import PeriodLocked
+        if not isinstance(exception, PeriodLocked):
+            return None
+        text = ' '.join(exception.messages)
+        wants_json = (request.headers.get('x-requested-with') == 'XMLHttpRequest'
+                      or 'application/json' in request.headers.get('accept', '')
+                      or 'application/json' in (request.content_type or ''))
+        if wants_json:
+            return JsonResponse({'success': False, 'error': text, 'message': text}, status=400)
+        messages.error(request, text)
+        return redirect(request.META.get('HTTP_REFERER') or '/')

@@ -1,0 +1,64 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">{{ account.code }} {{ account.name }}</h4>
+            <h6>{{ account.get_type_display }} &middot; balance UGX {{ ledger.closing|floatformat:0|intcomma }}{% if filters.end %} on {{ filters.end }}{% endif %}</h6>
+        </div>
+    </div>
+    <div class="page-btn d-flex gap-2">
+        <a href="{% url 'chart_of_accounts' %}" class="btn btn-outline-secondary">Chart of Accounts</a>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <form method="get" class="row g-2 align-items-end">
+            <div class="col-sm-4 col-md-3"><label for="al-start" class="form-label">From</label>
+                <input type="date" id="al-start" name="start" value="{{ filters.start }}" class="form-control"></div>
+            <div class="col-sm-4 col-md-3"><label for="al-end" class="form-label">To</label>
+                <input type="date" id="al-end" name="end" value="{{ filters.end }}" class="form-control"></div>
+            <div class="col-sm-4 col-md-3 d-flex gap-2">
+                <button type="submit" class="btn btn-primary">Show</button>
+                <a href="{% url 'account_ledger' account.pk %}" class="btn btn-outline-secondary">All dates</a>
+            </div>
+        </form>
+    </div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table mb-0">
+                <thead class="thead-light">
+                    <tr><th>Date</th><th>Reference</th><th>Details</th><th>From</th>
+                        <th class="text-end">Debit</th><th class="text-end">Credit</th><th class="text-end">Balance</th></tr>
+                </thead>
+                <tbody>
+                    {% if filters.start %}
+                    <tr class="table-light"><td>{{ filters.start }}</td><td></td><td>Opening balance</td><td></td><td></td><td></td>
+                        <td class="text-end fw-semibold">{{ ledger.opening|floatformat:0|intcomma }}</td></tr>
+                    {% endif %}
+                    {% for row in ledger.rows %}
+                    {% with l=row.line %}
+                    <tr>
+                        <td>{{ l.entry.date|date:'Y-m-d' }}</td>
+                        <td>{{ l.entry.reference|default:'-' }}</td>
+                        <td>{{ l.entry.description }}{% if l.memo and l.memo != l.entry.description %}<div class="fs-12 text-muted">{{ l.memo }}</div>{% endif %}
+                            {% if l.customer %}<div class="fs-12"><a href="{% url 'customer_detail' l.customer_id %}">{{ l.customer.name }}</a></div>{% endif %}
+                            {% if l.supplier %}<div class="fs-12"><a href="{% url 'supplier_statement' l.supplier_id %}">{{ l.supplier.name }}</a></div>{% endif %}</td>
+                        <td class="fs-13">{% if row.source.1 %}<a href="{{ row.source.1 }}">{{ row.source.0 }}</a>{% else %}{{ row.source.0 }}{% endif %}</td>
+                        <td class="text-end">{% if l.debit %}{{ l.debit|floatformat:0|intcomma }}{% endif %}</td>
+                        <td class="text-end">{% if l.credit %}{{ l.credit|floatformat:0|intcomma }}{% endif %}</td>
+                        <td class="text-end fw-semibold">{{ row.balance|floatformat:0|intcomma }}</td>
+                    </tr>
+                    {% endwith %}
+                    {% empty %}
+                    <tr><td colspan="7" class="text-center text-muted py-4">No entries{% if filters.start or filters.end %} in these dates{% endif %}.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

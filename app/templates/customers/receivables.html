@@ -1,0 +1,97 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">Receivables</h4>
+            <h6>UGX {{ totals.owed_on_sales|floatformat:0|intcomma }} unpaid on sales{% if store %} at {{ store.name }}{% endif %}
+                {% if not store and totals.credit > 0 %}&middot; UGX {{ totals.credit|floatformat:0|intcomma }} paid but not set against a sale
+                &middot; Net {% if totals.balance < 0 %}credit{% else %}owed{% endif %}: <strong>UGX {{ totals.balance|floatformat:0|intcomma|cut:'-' }}</strong>{% endif %}</h6>
+        </div>
+    </div>
+    <div class="page-btn d-flex gap-2">
+        <a href="{% url 'customer_payment_list' %}" class="btn btn-outline-primary">Customer Payments</a>
+    </div>
+</div>
+
+<div class="row g-3 mb-3">
+    {% for key, label in buckets %}
+    <div class="col-6 col-md-3">
+        <div class="card h-100 mb-0"><div class="card-body py-3">
+            <div class="fs-13 text-muted">{{ label }} old</div>
+            {% for k, v in totals.items %}{% if k == key %}
+            <div class="fs-18 fw-bold {% if key != '0_30' and v > 0 %}text-danger{% endif %}">UGX {{ v|floatformat:0|intcomma }}</div>
+            {% endif %}{% endfor %}
+        </div></div>
+    </div>
+    {% endfor %}
+</div>
+
+<div class="card">
+    <div class="card-header d-flex flex-wrap justify-content-between align-items-end gap-2">
+        <h5 class="card-title mb-0">By customer</h5>
+        <form method="get" class="d-flex gap-2 align-items-end">
+            <div>
+                <label for="rec-store" class="form-label mb-1">Store</label>
+                <select id="rec-store" name="store" class="form-select">
+                    <option value="">All stores</option>
+                    {% for s in stores %}
+                    <option value="{{ s.id }}" {% if store_id == s.id|stringformat:'s' %}selected{% endif %}>{{ s.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <button type="submit" class="btn btn-primary">Show</button>
+        </form>
+    </div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table mb-0">
+                <thead class="thead-light">
+                    <tr>
+                        <th>Customer</th>
+                        <th>Phone</th>
+                        {% for key, label in buckets %}<th class="text-end">{{ label }}</th>{% endfor %}
+                        <th class="text-end">Oldest</th>
+                        {% if not store %}<th class="text-end">Credit</th>{% endif %}
+                        <th class="text-end">Balance (UGX)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for r in rows %}
+                    <tr>
+                        <td>{% if r.customer %}<a href="{% url 'customer_statement' r.customer.pk %}">{{ r.customer.name }}</a>{% if r.customer.credit_limit is not None %}<div class="fs-12 {% if r.balance > r.customer.credit_limit %}text-danger fw-semibold{% else %}text-muted{% endif %}">limit {{ r.customer.credit_limit|intcomma }}{% if r.balance > r.customer.credit_limit %}: over the limit{% endif %}</div>{% endif %}{% else %}<span class="text-muted">No customer (walk-in)</span>{% endif %}</td>
+                        <td>{{ r.customer.phone|default:'-' }}</td>
+                        <td class="text-end">{{ r.buckets.0_30|floatformat:0|intcomma }}</td>
+                        <td class="text-end">{{ r.buckets.31_60|floatformat:0|intcomma }}</td>
+                        <td class="text-end">{{ r.buckets.61_90|floatformat:0|intcomma }}</td>
+                        <td class="text-end {% if r.buckets.90_plus > 0 %}text-danger fw-semibold{% endif %}">{{ r.buckets.90_plus|floatformat:0|intcomma }}</td>
+                        <td class="text-end">{% if r.oldest is not None %}{{ r.oldest }} day{{ r.oldest|pluralize }}{% else %}-{% endif %}</td>
+                        {% if not store %}<td class="text-end text-success">{% if r.credit > 0 %}-{{ r.credit|floatformat:0|intcomma }}{% endif %}</td>{% endif %}
+                        <td class="text-end fw-bold {% if r.balance < 0 %}text-success{% endif %}">{{ r.balance|floatformat:0|intcomma }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="{% if store %}8{% else %}9{% endif %}" class="text-center text-muted py-4">No customer owes anything{% if store %} at {{ store.name }}{% endif %}.</td></tr>
+                    {% endfor %}
+                </tbody>
+                {% if rows %}
+                <tfoot>
+                    <tr class="table-light fw-bold">
+                        <td colspan="2">Total</td>
+                        <td class="text-end">{{ totals.0_30|floatformat:0|intcomma }}</td>
+                        <td class="text-end">{{ totals.31_60|floatformat:0|intcomma }}</td>
+                        <td class="text-end">{{ totals.61_90|floatformat:0|intcomma }}</td>
+                        <td class="text-end">{{ totals.90_plus|floatformat:0|intcomma }}</td>
+                        <td></td>
+                        {% if not store %}<td class="text-end text-success">{% if totals.credit > 0 %}-{{ totals.credit|floatformat:0|intcomma }}{% endif %}</td>{% endif %}
+                        <td class="text-end">{{ totals.balance|floatformat:0|intcomma }}</td>
+                    </tr>
+                </tfoot>
+                {% endif %}
+            </table>
+        </div>
+    </div>
+</div>
+<p class="text-muted fs-13">Age is counted from the sale date. "Credit" is money a customer has paid that isn't set against any unpaid sale yet; the balance takes it off.</p>
+{% endblock %}

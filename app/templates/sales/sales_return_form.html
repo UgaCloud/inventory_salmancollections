@@ -1,0 +1,158 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">Return Items: {{ sale.receipt_no }}</h4>
+            <h6>{{ sale.sale_date|date:'Y-m-d' }} &middot; {{ sale.store.name }} &middot; {{ sale.customer.name|default:'Walk-in customer' }}
+                &middot; Total UGX {{ sale.total_amount|floatformat:0|intcomma }}, still owed UGX {{ sale.balance|floatformat:0|intcomma }}</h6>
+        </div>
+    </div>
+    <div class="page-btn">
+        <a href="{% url 'sales_detail' sale.pk %}" class="btn btn-secondary">Back to sale</a>
+    </div>
+</div>
+
+{% if not can_return %}
+<div class="alert alert-info">Everything on this sale has already been returned.</div>
+{% else %}
+<form method="post" id="return-form">
+    {% csrf_token %}
+    <div class="card">
+        <div class="card-header"><h5 class="card-title mb-0">What is coming back?</h5></div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table mb-0 align-middle">
+                    <thead class="thead-light">
+                        <tr>
+                            <th>Product</th>
+                            <th>Unit</th>
+                            <th class="text-end">Price (UGX)</th>
+                            <th class="text-end">Sold</th>
+                            <th class="text-end">Already returned</th>
+                            <th style="width:140px">Return now</th>
+                            <th class="text-center">Back into stock?</th>
+                            <th class="text-end">Value (UGX)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for l in lines %}
+                        <tr>
+                            <td>{% if l.item.is_blend %}{{ l.item.blend_name|default:"Blend" }} <span class="text-muted">in</span> {% endif %}{{ l.item.product.name }}</td>
+                            <td>{{ l.item.unit }}</td>
+                            <td class="text-end">{{ l.unit_price|floatformat:0|intcomma }}</td>
+                            <td class="text-end">{{ l.sold }}</td>
+                            <td class="text-end">{{ l.returned }}</td>
+                            <td>
+                                {% if l.returnable %}
+                                <input type="number" name="qty_{{ l.item.pk }}" class="form-control form-control-sm qty"
+                                       min="0" max="{{ l.returnable }}" step="1" placeholder="0" data-price="{{ l.unit_price|floatformat:0 }}"
+                                       aria-label="Quantity of {{ l.item.product.name }} to return">
+                                <div class="fs-12 text-muted">up to {{ l.returnable }}</div>
+                                {% else %}<span class="text-muted">All returned</span>{% endif %}
+                            </td>
+                            <td class="text-center">
+                                {% if l.returnable and l.item.is_blend %}
+                                <span class="fs-12 text-muted" title="A blend's contents are mixed and can't go back into stock">no (blend)</span>
+                                {% elif l.returnable %}
+                                <input type="checkbox" class="form-check-input" name="restock_{{ l.item.pk }}" checked
+                                       aria-label="Put {{ l.item.product.name }} back into stock">
+                                {% endif %}
+                            </td>
+                            <td class="text-end line-value">0</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                    <tfoot>
+                        <tr class="table-light fw-bold">
+                            <td colspan="7" class="text-end">Value of goods returned</td>
+                            <td class="text-end" id="return-total">0</td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+        </div>
+        <div class="card-footer fs-13 text-muted">Untick "Back into stock" for damaged goods: they are not added to stock and their cost stays in cost of goods sold.</div>
+    </div>
+
+    <div class="card">
+        <div class="card-header"><h5 class="card-title mb-0">Settle the money</h5></div>
+        <div class="card-body">
+            <p id="settle-summary" class="mb-3">Enter quantities above.</p>
+            <div class="row g-3">
+                <div class="col-md-4" id="settle-choice">
+                    <label class="form-label">Value beyond what the sale owes</label>
+                    <div class="form-check">
+                        <input class="form-check-input" type="radio" name="settle" id="settle-refund" value="refund" checked>
+                        <label class="form-check-label" for="settle-refund">Refund the money</label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="radio" name="settle" id="settle-credit" value="credit" {% if not sale.customer %}disabled{% endif %}>
+                        <label class="form-check-label" for="settle-credit">Keep as credit on the customer's account{% if not sale.customer %} (no customer on this sale){% endif %}</label>
+                    </div>
+                </div>
+                <div class="col-md-4" id="method-box">
+                    <label for="refund_method" class="form-label">Refunded by</label>
+                    <select name="refund_method" id="refund_method" class="form-select">
+                        {% for m in methods %}
+                        <option value="{{ m.id }}" {% if default_method and m.id == default_method.id %}selected{% endif %}>{{ m.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-4">
+                    <label for="ret-date" class="form-label">Date</label>
+                    <input type="date" name="date" id="ret-date" class="form-control" value="{% now 'Y-m-d' %}" min="{{ sale.sale_date|date:'Y-m-d' }}">
+                </div>
+                <div class="col-12">
+                    <label for="ret-reason" class="form-label">Reason</label>
+                    <textarea name="reason" id="ret-reason" class="form-control" rows="2" placeholder="e.g. wrong size, faulty"></textarea>
+                </div>
+            </div>
+        </div>
+        <div class="card-footer d-flex justify-content-end gap-2">
+            <a href="{% url 'sales_detail' sale.pk %}" class="btn btn-secondary">Cancel</a>
+            <button type="submit" class="btn btn-primary" id="save-return" disabled>Record Return</button>
+        </div>
+    </div>
+</form>
+{% endif %}
+{% endblock %}
+
+{% block custom_JS %}
+<script>
+{
+    const form = document.getElementById('return-form');
+    if (form) {
+        const owed = {{ sale.balance|default:0 }};
+        const fmt = n => Math.round(n).toLocaleString();
+        const update = () => {
+            let total = 0;
+            form.querySelectorAll('.qty').forEach(input => {
+                const max = Number(input.max);
+                let q = Math.floor(Number(input.value) || 0);
+                if (q > max) { q = max; input.value = max; }
+                const value = q * Number(input.dataset.price);
+                input.closest('tr').querySelector('.line-value').textContent = fmt(value);
+                total += value;
+            });
+            document.getElementById('return-total').textContent = fmt(total);
+            const applied = Math.min(total, Math.max(owed, 0));
+            const rest = total - applied;
+            const credit = document.getElementById('settle-credit').checked;
+            let text = total ? `UGX ${fmt(total)} of goods.` : 'Enter quantities above.';
+            if (applied) text += ` UGX ${fmt(applied)} comes off what the sale still owes.`;
+            if (rest) text += credit ? ` UGX ${fmt(rest)} is kept as credit for the customer.` : ` Refund UGX ${fmt(rest)}.`;
+            document.getElementById('settle-summary').textContent = text;
+            document.getElementById('settle-choice').style.opacity = rest ? 1 : 0.5;
+            document.getElementById('method-box').style.display = rest && !credit ? '' : 'none';
+            document.getElementById('save-return').disabled = !total;
+        };
+        form.addEventListener('input', update);
+        form.addEventListener('change', update);
+        update();
+    }
+}
+</script>
+{% endblock %}

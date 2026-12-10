@@ -14,7 +14,11 @@ rewritten whenever that record changes, so the two never drift:
                  Older payments have no store: they're split over the stores
                  of the sales they paid off (anything not allocated goes with
                  the store that got most of it), or have no store at all.
-  purchase     - what was paid to the supplier on a purchase order.
+  purchase     - what was paid to the supplier when the purchase order was
+                 placed (PurchaseOrder.amount_paid).
+  supplier_payment
+               - a later payment to a supplier (SupplierPayment), in the
+                 store and payment method it was paid from.
   expense      - the expense amount.
   bank         deposits / withdrawals and other bank transactions, in the
                "Bank" payment method. Cash moved between a store's till and
@@ -138,6 +142,22 @@ def sync_purchase(order):
         note=f'Paid to {order.supplier}' if order.supplier_id else 'Purchase')])
 
 
+def sync_supplier_payment(payment):
+    _replace('supplier_payment', payment.pk, [dict(
+        store=payment.store, date=payment.date or timezone.localdate(), amount=-Decimal(payment.amount or 0),
+        transaction_type='SUPPLIER_PAYMENT', reference=payment.reference or f'SP-{payment.pk}',
+        user=str(payment.user or ''), payment_method=payment.payment_method,
+        note=f'Paid to {payment.supplier}')])
+
+
+def sync_sales_return(ret):
+    """Money given back for returned goods (nothing when it reduced the debt or became credit)."""
+    _replace('sales_return', ret.pk, [dict(
+        store=ret.sale.store, date=ret.date, amount=-Decimal(ret.refund_amount or 0), transaction_type='REFUND',
+        reference=ret.reference, user=str(ret.user or ''), payment_method=ret.refund_method,
+        note=f'Refund for return {ret.reference} on {ret.sale.receipt_no}')])
+
+
 def sync_expense(expense):
     from app.models.expense import Expense
     _replace('expense', expense.pk, [dict(
@@ -179,7 +199,8 @@ def rebuild_all():
     from app.models.customers import Payment
     from app.models.expense import Expense
     from app.models.finance import BankTransaction, CashFlow
-    from app.models.transactions import PurchaseOrder, Sales
+    from app.models.transactions import PurchaseOrder, Sales, SalesReturn
+    from app.models.suppliers import SupplierPayment
 
     Expense.objects.update(related_cashflow=None)
     BankTransaction.objects.update(related_cashflow=None)
@@ -189,6 +210,9 @@ def rebuild_all():
         ('sales', Sales.objects.select_related('store', 'payment_method'), sync_sale),
         ('payments', Payment.objects.select_related('customer', 'payment_method'), sync_payment),
         ('purchases', PurchaseOrder.objects.select_related('store', 'supplier', 'payment_method'), sync_purchase),
+        ('supplier_payments', SupplierPayment.objects.select_related('store', 'supplier', 'payment_method'),
+         sync_supplier_payment),
+        ('sales_returns', SalesReturn.objects.select_related('sale__store', 'refund_method'), sync_sales_return),
         ('expenses', Expense.objects.select_related('store', 'payment_method'), sync_expense),
         ('bank', BankTransaction.objects.select_related('store', 'bank_account'), sync_bank),
     ]:

@@ -87,6 +87,9 @@ class Product(models.Model):
     blend_wholesale_price = models.PositiveIntegerField(
         null=True, blank=True, verbose_name='Blend price (Wholesale)',
         help_text='Optional: the price of a full blend in this bottle for wholesale customers.')
+    vat_exempt = models.BooleanField(
+        default=False, verbose_name='VAT exempt',
+        help_text='No VAT in its selling price (exempt or zero-rated). Only used when the business is VAT registered.')
     created_at = models.DateTimeField(auto_now_add=True)
 
     @property
@@ -393,6 +396,11 @@ class StoreLocation(models.Model):
     address = models.TextField(blank=True)
     is_active = models.BooleanField(default=True)
     is_default = models.BooleanField(default=False)
+    # Cash in the till before the store's first closed day (the change it
+    # starts with); app/services/daily_cash.py and the journal use it
+    opening_float = models.DecimalField(
+        max_digits=12, decimal_places=0, default=0, verbose_name='Till opening float (UGX)',
+        help_text='Cash in the till before the first day was closed, e.g. the change it starts with.')
 
     def __str__(self):
         return f"{self.name} ({self.branch.name if self.branch else 'No Branch'})"

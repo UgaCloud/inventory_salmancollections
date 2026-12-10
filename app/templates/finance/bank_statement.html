@@ -1,0 +1,73 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+<style>
+@media print { .header, .sidebar, .no-print, #djDebug { display: none !important; } .page-wrapper { margin: 0 !important; padding: 0 !important; } }
+.stmt-total td { font-weight: 700; border-top: 2px solid #333; }
+</style>
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">Bank Statement: {{ account.name }}</h4>
+            <h6>{{ account.bank_name }} &middot; {{ account.account_number }} &middot; {{ start|date:'d M Y' }} to {{ end|date:'d M Y' }}</h6>
+        </div>
+    </div>
+    <div class="page-btn d-flex gap-2 no-print">
+        <a href="{% url 'bank_reconcile' account.pk %}" class="btn btn-outline-primary">Reconcile</a>
+        <div class="dropdown">
+            <button class="btn btn-primary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">Export</button>
+            <ul class="dropdown-menu dropdown-menu-end">
+                <li><a class="dropdown-item" href="?{{ query }}&export=pdf">PDF</a></li>
+                <li><a class="dropdown-item" href="?{{ query }}&export=excel">Excel</a></li>
+                <li><a class="dropdown-item" href="?{{ query }}&export=csv">CSV</a></li>
+                <li><a class="dropdown-item" href="#" onclick="window.print(); return false;">Print</a></li>
+            </ul>
+        </div>
+    </div>
+</div>
+
+<form method="get" class="d-flex gap-2 align-items-end mb-3 no-print flex-wrap">
+    <div><label for="st-account" class="form-label mb-1">Account</label>
+        <select id="st-account" class="form-select" onchange="location.href=this.value + location.search">
+            {% for a in accounts %}<option value="{% url 'bank_statement' a.pk %}" {% if a.pk == account.pk %}selected{% endif %}>{{ a.name }}</option>{% endfor %}
+        </select></div>
+    <div><label for="st-start" class="form-label mb-1">From</label>
+        <input type="date" id="st-start" name="start" value="{{ start|date:'Y-m-d' }}" class="form-control"></div>
+    <div><label for="st-end" class="form-label mb-1">To</label>
+        <input type="date" id="st-end" name="end" value="{{ end|date:'Y-m-d' }}" class="form-control"></div>
+    <button type="submit" class="btn btn-primary">Show</button>
+</form>
+
+<div class="row">
+    <div class="col-sm-6 col-xl-3"><div class="card"><div class="card-body"><p class="mb-1 text-muted">Opening balance</p><h4>{{ opening|floatformat:0|intcomma }}</h4></div></div></div>
+    <div class="col-sm-6 col-xl-3"><div class="card"><div class="card-body"><p class="mb-1 text-muted">Money in</p><h4 class="text-success">{{ money_in|floatformat:0|intcomma }}</h4></div></div></div>
+    <div class="col-sm-6 col-xl-3"><div class="card"><div class="card-body"><p class="mb-1 text-muted">Money out</p><h4 class="text-danger">{{ money_out|floatformat:0|intcomma }}</h4></div></div></div>
+    <div class="col-sm-6 col-xl-3"><div class="card"><div class="card-body"><p class="mb-1 text-muted">Closing balance</p><h4>{{ closing|floatformat:0|intcomma }}</h4></div></div></div>
+</div>
+
+<div class="card"><div class="card-body p-0"><div class="table-responsive">
+<table class="table mb-0">
+    <thead class="thead-light"><tr><th>Date</th><th>Details</th><th>Reference</th><th class="text-end">Money in</th><th class="text-end">Money out</th><th class="text-end">Balance</th><th class="text-center">Reconciled</th></tr></thead>
+    <tbody>
+        <tr class="table-light"><td>{{ start|date:'d M Y' }}</td><td colspan="4" class="fw-semibold">Opening balance</td><td class="text-end fw-semibold">{{ opening|floatformat:0|intcomma }}</td><td></td></tr>
+        {% for r in rows %}
+        <tr>
+            <td>{{ r.tx.date|date:'d M Y' }}</td>
+            <td>{{ r.description }}{% if r.tx.note %}<div class="fs-12 text-muted">{{ r.tx.note }}</div>{% endif %}</td>
+            <td>{{ r.tx.reference|default:'' }}</td>
+            <td class="text-end text-success">{% if r.money_in %}{{ r.money_in|floatformat:0|intcomma }}{% endif %}</td>
+            <td class="text-end text-danger">{% if r.money_out %}{{ r.money_out|floatformat:0|intcomma }}{% endif %}</td>
+            <td class="text-end{% if r.balance < 0 %} text-danger{% endif %}">{{ r.balance|floatformat:0|intcomma }}</td>
+            <td class="text-center">{% if r.tx.reconciliation_id %}<i class="ti ti-check text-success" title="{{ r.tx.reconciliation.statement_date|date:'d M Y' }}"></i>{% endif %}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="text-muted">No transactions in this period.</td></tr>
+        {% endfor %}
+        <tr class="stmt-total"><td>{{ end|date:'d M Y' }}</td><td colspan="2">Closing balance</td>
+            <td class="text-end">{{ money_in|floatformat:0|intcomma }}</td><td class="text-end">{{ money_out|floatformat:0|intcomma }}</td>
+            <td class="text-end">{{ closing|floatformat:0|intcomma }}</td><td></td></tr>
+    </tbody>
+</table>
+</div></div></div>
+{% endblock %}

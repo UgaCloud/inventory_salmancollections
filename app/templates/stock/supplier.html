@@ -1,6 +1,7 @@
 {% extends 'basic/base.html' %}
 {% load static %}
 {% load crispy_forms_tags %}
+{% load humanize %}
 
 {% block content %}
     <div class="page-header">
@@ -44,6 +45,8 @@
                             <th>Email</th>
                             <th>Phone</th>
                             <th>Address</th>
+                            <th>Terms</th>
+                            <th class="text-end">Owed (UGX)</th>
                             <th class="no-sort"></th>
                         </tr>
                     </thead>
@@ -66,8 +69,16 @@
                                 <td>
                                     {{supplier.address}}
                                 </td>
+                                <td>{{ supplier.payment_terms }}</td>
+                                <td class="text-end" data-order="{{ supplier.balance }}">
+                                    <a href="{% url 'supplier_statement' supplier.id %}" class="{% if supplier.balance > 0 %}text-danger fw-semibold{% elif supplier.balance < 0 %}text-success{% else %}text-muted{% endif %}" title="Open statement">{{ supplier.balance|floatformat:0|intcomma }}</a>
+                                    {% if supplier.balance < 0 %}<div class="fs-12 text-muted">advance</div>{% endif %}
+                                </td>
                                 <td class="action-table-data">
                                     <div class="edit-delete-action">
+                                        <a class="me-2 p-2" href="{% url 'supplier_statement' supplier.id %}" title="Statement">
+                                            <i data-feather="file-text" class="feather-file-text"></i>
+                                        </a>
                                         <a class="me-2 edit-icon  p-2" href="#"
                                         data-bs-toggle="modal" 
                                            data-bs-target="#add-supllier"

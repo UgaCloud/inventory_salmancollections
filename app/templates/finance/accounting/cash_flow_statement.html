@@ -1,0 +1,79 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+<style>
+.stmt td { padding: .45rem 1rem; }
+.stmt .sec td { font-weight: 700 !important; background: #f7f7f7; color: #212b36; }
+.stmt .sub td { font-weight: 600 !important; border-top: 1px solid #999; }
+.stmt .grand td { font-weight: 700 !important; font-size: 1.05rem; border-top: 2px solid #333; border-bottom: 3px double #333; }
+@media print { .header, .sidebar, .no-print, #djDebug { display: none !important; } .page-wrapper { margin: 0 !important; padding: 0 !important; } }
+</style>
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">Cash Flow Statement</h4>
+            <h6>{{ start|date:'d M Y' }} to {{ end|date:'d M Y' }} &middot; where the money came from and where it went</h6>
+        </div>
+    </div>
+    <div class="page-btn d-flex gap-2 no-print">
+        <a href="{% url 'cashflow_list' %}" class="btn btn-outline-secondary">Cash Flow entries</a>
+        <div class="dropdown">
+            <button class="btn btn-primary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">Export</button>
+            <ul class="dropdown-menu dropdown-menu-end">
+                <li><a class="dropdown-item" href="?{{ query }}&export=pdf">PDF</a></li>
+                <li><a class="dropdown-item" href="?{{ query }}&export=excel">Excel</a></li>
+                <li><a class="dropdown-item" href="?{{ query }}&export=csv">CSV</a></li>
+                <li><a class="dropdown-item" href="#" onclick="window.print(); return false;">Print</a></li>
+            </ul>
+        </div>
+    </div>
+</div>
+
+<form method="get" class="d-flex gap-2 align-items-end mb-3 no-print flex-wrap">
+    <div><label for="p-start" class="form-label mb-1">From</label>
+        <input type="date" id="p-start" name="start" value="{{ start|date:'Y-m-d' }}" class="form-control"></div>
+    <div><label for="p-end" class="form-label mb-1">To</label>
+        <input type="date" id="p-end" name="end" value="{{ end|date:'Y-m-d' }}" class="form-control"></div>
+    <button type="submit" class="btn btn-primary">Show</button>
+</form>
+
+<div class="row">
+    <div class="col-lg-7">
+        <div class="card"><div class="card-body p-0">
+            <table class="table mb-0 stmt"><tbody>
+                <tr class="sub"><td>Cash at the start</td><td class="text-end">{{ opening_cash|floatformat:0|intcomma }}</td></tr>
+                {% for s in sections %}
+                <tr class="sec"><td colspan="2">{{ s.title }}</td></tr>
+                {% for r in s.rows %}
+                <tr><td class="ps-4">{{ r.label }}</td>
+                    <td class="text-end{% if r.amount < 0 %} text-danger{% endif %}">{{ r.amount|floatformat:0|intcomma }}</td></tr>
+                {% empty %}<tr><td class="ps-4 text-muted" colspan="2">No money in or out</td></tr>{% endfor %}
+                <tr class="sub"><td>Net cash from {{ s.title|lower }}</td><td class="text-end">{{ s.total|floatformat:0|intcomma }}</td></tr>
+                {% endfor %}
+                <tr class="sub"><td>Net change in cash</td><td class="text-end{% if net_change < 0 %} text-danger{% endif %}">{{ net_change|floatformat:0|intcomma }}</td></tr>
+                <tr class="grand"><td>Cash at the end</td><td class="text-end">{{ closing_cash|floatformat:0|intcomma }}</td></tr>
+            </tbody></table>
+        </div></div>
+        {% if not balanced %}<div class="alert alert-danger">The flows don't add up to the closing cash. Rebuild the journal (manage.py rebuild_journal) and check again.</div>{% endif %}
+    </div>
+    <div class="col-lg-5">
+        <div class="card"><div class="card-header"><h5 class="card-title mb-0">Cash by account</h5></div>
+            <div class="card-body p-0">
+            <table class="table mb-0">
+                <thead class="thead-light"><tr><th>Account</th><th class="text-end">Start</th><th class="text-end">End</th></tr></thead>
+                <tbody>
+                {% for a in per_account %}
+                <tr><td><a href="{% url 'account_ledger' a.account.pk %}?start={{ start|date:'Y-m-d' }}&end={{ end|date:'Y-m-d' }}">{{ a.account.name }}</a></td>
+                    <td class="text-end">{{ a.opening|floatformat:0|intcomma }}</td>
+                    <td class="text-end">{{ a.closing|floatformat:0|intcomma }}</td></tr>
+                {% empty %}<tr><td colspan="3" class="text-muted">No money accounts used yet</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div></div>
+    </div>
+</div>
+<p class="text-muted fs-13 no-print">Cash is every till, mobile money and bank account. Money moved between them (till to bank, bank to bank) is not a flow.
+Sales, customer payments, cancellations and refunds count as received from customers; purchase orders and supplier payments as paid to suppliers.
+Bank entries whose purpose wasn't recorded show as not yet classified.</p>
+{% endblock %}

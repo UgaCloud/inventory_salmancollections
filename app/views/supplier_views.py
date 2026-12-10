@@ -14,7 +14,11 @@ def supplier_view(request):
     else:
         form = SupplierForm()
 
-    suppliers = get_all_suppliers()
+    from app.services.payables import supplier_balances
+    balances = supplier_balances()
+    suppliers = list(get_all_suppliers())
+    for supplier in suppliers:
+        supplier.balance = balances.get(supplier.pk, 0)
 
     context = {
          'form':form,

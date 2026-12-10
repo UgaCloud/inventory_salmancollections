@@ -1,4 +1,5 @@
 """House blends (named recipes) and the blend usage report. See app.services.blends."""
+from django.utils import timezone
 from datetime import date
 
 from django.contrib import messages
@@ -81,7 +82,7 @@ def blend_usage_report_view(request):
     """
     if (off := _blends_off(request)):
         return off
-    today = date.today()
+    today = timezone.localdate()
     start = parse_date(request.GET.get('start', '') or '') or today.replace(day=1)
     end = parse_date(request.GET.get('end', '') or '') or today
     store_id = request.GET.get('store', '')

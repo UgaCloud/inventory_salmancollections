@@ -66,6 +66,7 @@ CASHFLOW_TYPES = [
         ('PAYMENT', 'Customer payment'),
         ('REFUND', 'Refund'),
         ('PURCHASE', 'Purchase'),
+        ('SUPPLIER_PAYMENT', 'Supplier payment'),
         ('EXPENSE', 'Expense'),
         ('DEPOSIT', 'Deposit'),
         ('WITHDRAWAL', 'Withdrawal'),
@@ -78,6 +79,8 @@ CASHFLOW_SOURCES = [
         ('sale_cancel', 'Cancelled sale'),
         ('payment', 'Customer payment'),
         ('purchase', 'Purchase order'),
+        ('supplier_payment', 'Supplier payment'),
+        ('sales_return', 'Sales return'),
         ('expense', 'Expense'),
         ('bank', 'Bank transaction'),
     ]

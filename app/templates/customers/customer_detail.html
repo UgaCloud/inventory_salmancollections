@@ -11,6 +11,9 @@
         </div>
     </div>
     <div class="page-btn">
+        <a href="{% url 'customer_statement' customer.pk %}" class="btn btn-outline-primary me-2">
+            <i class="ti ti-file-text me-1"></i>Statement
+        </a>
         <button class="btn btn-primary me-2" data-bs-toggle="modal" data-bs-target="#edit-customer-modal">
             <i class="ti ti-edit me-1"></i>Edit Customer
         </button>
@@ -30,6 +33,7 @@
                 <p><strong>Company:</strong> {{ customer.company }}</p>
                 <p><strong>Address:</strong> {{ customer.address }}</p>
                 <p><strong>Balance:</strong> {{ customer.balance|floatformat:0|intcomma }}/-</p>
+                <p><strong>Credit limit:</strong> {% if customer.credit_limit is None %}No limit{% elif customer.credit_limit == 0 %}None (pays in full){% else %}{{ customer.credit_limit|intcomma }}/-{% if customer.balance > customer.credit_limit %} <span class="badge bg-danger">over the limit</span>{% endif %}{% endif %}</p>
                 <p><strong>Status:</strong> {% if customer.is_active %}<span class="badge bg-success">Active</span>{% else %}<span class="badge bg-danger">Inactive</span>{% endif %}</p>
             </div>
         </div>

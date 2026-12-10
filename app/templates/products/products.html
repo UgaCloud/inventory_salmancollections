@@ -520,6 +520,8 @@ document.addEventListener('DOMContentLoaded', function () {
         set('blend_wholesale_price', product.blend_wholesale_price);
         const active = form.querySelector('#edit_is_active');
         if (active) active.checked = !!product.is_active;
+        const exempt = form.querySelector('#edit_vat_exempt');
+        if (exempt) exempt.checked = !!product.vat_exempt;
         // What it fits: select this product's values (otherwise saving would clear them)
         const fits = form.querySelector('#edit_compatible_with');
         if (fits) {

@@ -1,0 +1,59 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+<style>@media print { .header, .sidebar, .no-print, #djDebug { display: none !important; } .page-wrapper { margin: 0 !important; padding: 0 !important; } }</style>
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">Trial Balance</h4>
+            <h6>{% if as_of_s %}On {{ as_of_s }}{% else %}Today{% endif %} &middot;
+                {% if balanced %}<span class="text-success">Debits and credits agree</span>{% else %}<span class="text-danger">Debits and credits do NOT agree</span>{% endif %}</h6>
+        </div>
+    </div>
+    <div class="page-btn d-flex gap-2 no-print">
+        <a href="{% url 'chart_of_accounts' %}" class="btn btn-outline-secondary">Chart of Accounts</a>
+        <button type="button" class="btn btn-primary" onclick="window.print()"><i class="ti ti-printer me-1"></i>Print / PDF</button>
+    </div>
+</div>
+
+<form method="get" class="d-flex gap-2 align-items-end mb-3 no-print">
+    <div><label for="tb-asof" class="form-label mb-1">On</label>
+        <input type="date" id="tb-asof" name="as_of" value="{{ as_of_s }}" class="form-control"></div>
+    <button type="submit" class="btn btn-primary">Show</button>
+</form>
+
+<div class="card">
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table mb-0">
+                <thead class="thead-light">
+                    <tr><th style="width:90px">Code</th><th>Account</th><th>Type</th><th class="text-end">Debit (UGX)</th><th class="text-end">Credit (UGX)</th></tr>
+                </thead>
+                <tbody>
+                    {% for r in rows %}
+                    <tr>
+                        <td>{{ r.account.code }}</td>
+                        <td><a href="{% url 'account_ledger' r.account.pk %}{% if as_of_s %}?end={{ as_of_s }}{% endif %}">{{ r.account.name }}</a></td>
+                        <td class="fs-13">{{ r.account.get_type_display }}</td>
+                        <td class="text-end">{% if r.debit %}{{ r.debit|floatformat:0|intcomma }}{% endif %}</td>
+                        <td class="text-end">{% if r.credit %}{{ r.credit|floatformat:0|intcomma }}{% endif %}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="5" class="text-center text-muted py-4">No entries yet. Run <code>python manage.py rebuild_journal</code> to post the existing records.</td></tr>
+                    {% endfor %}
+                </tbody>
+                {% if rows %}
+                <tfoot>
+                    <tr class="table-light fw-bold {% if not balanced %}text-danger{% endif %}">
+                        <td colspan="3" class="text-end">Totals</td>
+                        <td class="text-end">{{ total_debit|floatformat:0|intcomma }}</td>
+                        <td class="text-end">{{ total_credit|floatformat:0|intcomma }}</td>
+                    </tr>
+                </tfoot>
+                {% endif %}
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

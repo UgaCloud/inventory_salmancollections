@@ -16,4 +16,7 @@ class AppConfig(AppConfig):
         import app.signals.human_resource_signals
         import app.signals.user_signals
         import app.signals.customers_signals
+        import app.signals.vat_signals
+        import app.signals.accounting_signals
+        import app.signals.control_signals
 

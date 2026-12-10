@@ -56,10 +56,31 @@ def get_bank_transactions(bank_account=None, store=None, start_date=None, end_da
 def get_bank_transaction(transaction_id):
     return BankTransaction.objects.get(id=transaction_id)
 
+# Bank transaction amounts are stored positive; the type says which way the
+# money went (same split as app/services/cash_flows.py).
+BANK_IN_TYPES = ('DEPOSIT', 'TRANSFER_IN', 'RECEIPT', 'INTEREST')
+
+
+def _bank_movement():
+    """Sum expression: money into the account minus money out of it."""
+    from django.db.models import Case, DecimalField, F, Value, When
+    return Sum(Case(When(transactions__transaction_type__in=BANK_IN_TYPES, then=F('transactions__amount')),
+                    default=-F('transactions__amount'), output_field=DecimalField(max_digits=14, decimal_places=0)))
+
+
+def get_bank_accounts_with_balance(active_only=True):
+    """Bank accounts with .balance = opening balance + money in - money out."""
+    from django.db.models import DecimalField, Value
+    from django.db.models.functions import Coalesce
+    return get_bank_accounts(active_only).annotate(
+        movement=Coalesce(_bank_movement(), Value(0), output_field=DecimalField(max_digits=14, decimal_places=0)),
+    ).order_by('name')
+
+
 def get_bank_balance(bank_account):
-    deposits = BankTransaction.objects.filter(bank_account=bank_account, amount__gt=0).aggregate(total=Sum('amount'))['total'] or 0
-    withdrawals = BankTransaction.objects.filter(bank_account=bank_account, amount__lt=0).aggregate(total=Sum('amount'))['total'] or 0
-    return (bank_account.opening_balance or 0) + deposits + withdrawals
+    ins = bank_account.transactions.filter(transaction_type__in=BANK_IN_TYPES).aggregate(t=Sum('amount'))['t'] or 0
+    outs = bank_account.transactions.exclude(transaction_type__in=BANK_IN_TYPES).aggregate(t=Sum('amount'))['t'] or 0
+    return (bank_account.opening_balance or 0) + ins - outs
 
 def get_cashflow_for_bank_transaction(bank_transaction):
     return bank_transaction.related_cashflow

@@ -22,6 +22,9 @@ class PurchaseOrder(models.Model):
     recorded_by = models.CharField(max_length=50)
     note = models.TextField(blank=True, null=True)  
     total_cost = models.DecimalField(max_digits=16, decimal_places=2, default=0)  
+    # Input VAT on the supplier's invoice, on top of the item costs (which are
+    # entered without VAT); included in total_cost, which is what is owed
+    vat_amount = models.DecimalField(max_digits=16, decimal_places=2, default=0, verbose_name='VAT')
     # What was paid to the supplier for this order, and how (cash flow
     # records only what was paid; see app/services/cash_flows.py)
     amount_paid = models.DecimalField(max_digits=16, decimal_places=2, default=0)
@@ -79,7 +82,7 @@ class PurchaseOrder(models.Model):
 
     def update_total_cost(self):
         """Calculate total cost using BASE UNITS"""
-        self.total_cost = sum(item.cost for item in self.items.all())
+        self.total_cost = sum(item.cost for item in self.items.all()) + (self.vat_amount or 0)
         self.save(update_fields=["total_cost"])
 
 
@@ -159,21 +162,21 @@ class InventoryBatch(models.Model):
 
     @property
     def is_expired(self):
-        return self.expiry_date and self.expiry_date < date.today()
+        return self.expiry_date and self.expiry_date < timezone.localdate()
 
     @property
     def days_to_expiry(self):
         if self.expiry_date:
-            return (self.expiry_date - date.today()).days
+            return (self.expiry_date - timezone.localdate()).days
         return None
 
     @classmethod
     def expiring_soon(cls, days=30):
-        return cls.objects.filter(expiry_date__gte=date.today(), expiry_date__lte=date.today() + timedelta(days=days))
+        return cls.objects.filter(expiry_date__gte=timezone.localdate(), expiry_date__lte=timezone.localdate() + timedelta(days=days))
 
     @classmethod
     def expired(cls):
-        return cls.objects.filter(expiry_date__lt=date.today())
+        return cls.objects.filter(expiry_date__lt=timezone.localdate())
 
     @property
     def total_inventory_value(self):
@@ -214,6 +217,8 @@ class Sales(models.Model):
         related_name='cancelled_sales'
     )
     cancellation_reason = models.TextField(blank=True, null=True)
+    # VAT rate (%) in force when the sale was made; null = no VAT
+    vat_rate = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True, editable=False)
     
     class Meta:
         ordering = ['-updated_at', 'created_at']
@@ -233,7 +238,7 @@ class Sales(models.Model):
 
     def _next_receipt_no(self):
         """Next free number for this store prefix and year, e.g. ALP2026-0007."""
-        current_year = date.today().year
+        current_year = timezone.localdate().year
 
         if hasattr(self.store, 'code') and self.store.code:
             store_prefix = self.store.code[:3].upper()
@@ -289,6 +294,12 @@ class Sales(models.Model):
         """Total items IN BASE UNITS"""
         return sum(item.base_quantity for item in self.items.all())  # FIXED: base_quantity
 
+    @property
+    def vat_total(self):
+        """VAT included in the sale (0 without a VAT rate)."""
+        from app.services.vat import sale_vat
+        return sale_vat(self)
+
     def update_total_amount(self):
         """Called by the SalesItem signal: keep total, balance and status in step."""
         self.total_amount = int(sum(item.amount() for item in self.items.all()))
@@ -330,6 +341,8 @@ class Sales(models.Model):
         
         if self.is_cancelled:
             return False, "Sale is already cancelled"
+        if self.pk and self.returns.exists():
+            return False, "Sale has returns: delete them before cancelling the sale"
         
         try:
             with transaction.atomic():
@@ -374,6 +387,9 @@ class SalesItem(models.Model):
     blend_parent = models.ForeignKey('self', null=True, blank=True, on_delete=models.CASCADE,
                                      related_name='blend_ingredients')
     blend_name = models.CharField(max_length=100, blank=True)
+    # VAT included in this line's amount (0 when the sale has no VAT rate or
+    # the product is exempt); kept as it was when the line was saved
+    vat_amount = models.BigIntegerField(default=0, editable=False)
 
     class Meta:
         # (order, product, unit) used to be unique; a sale can now hold the
@@ -1391,3 +1407,52 @@ class StockAdjustmentItem(models.Model):
 
 
 
+
+
+class SalesReturn(models.Model):
+    """
+    Goods brought back from a sale (app/services/sales_returns.py).
+
+    The value of the goods (total) is settled in this order: first it
+    reduces what is still owed on the sale (applied_to_sale), then it is
+    given back in money (refund_amount, refund_method) or, for a named
+    customer, kept as credit on their account (credit_amount).
+    """
+    sale = models.ForeignKey('app.Sales', on_delete=models.PROTECT, related_name='returns')
+    reference = models.CharField(max_length=30, unique=True)
+    date = models.DateField(default=timezone.localdate)
+    reason = models.TextField(blank=True, default='')
+    total = models.DecimalField(max_digits=14, decimal_places=0, default=0)
+    applied_to_sale = models.DecimalField(max_digits=14, decimal_places=0, default=0)
+    refund_amount = models.DecimalField(max_digits=14, decimal_places=0, default=0)
+    refund_method = models.ForeignKey('app.PaymentMethod', on_delete=models.RESTRICT, null=True, blank=True,
+                                      related_name='sales_returns')
+    credit_amount = models.DecimalField(max_digits=14, decimal_places=0, default=0)
+    user = models.CharField(max_length=150, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-date', '-id']
+        # Some databases still have an unused, empty app_salesreturn table
+        # from older code; a separate name avoids clashing with it
+        db_table = 'app_sales_return'
+
+    def __str__(self):
+        return f'{self.reference} ({self.sale.receipt_no})'
+
+
+class SalesReturnItem(models.Model):
+    sales_return = models.ForeignKey(SalesReturn, on_delete=models.CASCADE, related_name='items')
+    sale_item = models.ForeignKey('app.SalesItem', on_delete=models.PROTECT, related_name='returned')
+    product = models.ForeignKey('app.Product', on_delete=models.PROTECT)
+    quantity = models.PositiveIntegerField()             # in the sale line's unit
+    base_quantity = models.PositiveIntegerField()        # base units
+    unit_price = models.DecimalField(max_digits=10, decimal_places=0)
+    amount = models.DecimalField(max_digits=14, decimal_places=0)
+    restock = models.BooleanField(default=True, help_text='Put back into stock (untick for damaged goods).')
+
+    class Meta:
+        db_table = 'app_sales_return_item'
+
+    def __str__(self):
+        return f'{self.sales_return.reference}: {self.quantity} x {self.product}'

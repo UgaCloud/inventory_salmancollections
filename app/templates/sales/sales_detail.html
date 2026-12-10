@@ -19,8 +19,18 @@
                     <button type="submit" class="btn btn-primary">Print <i class="ti ti-print"></i></button>
                 </li>
                 <li>
+                    <style>
+                        /* the theme sizes links in this bar as 35px icon squares */
+                        .table-top-head li a.btn-text { width: auto; height: auto; padding: .375rem .75rem; white-space: nowrap; }
+                        .table-top-head li a.btn-text:hover { background: var(--bs-primary, #FE9F43); color: #fff; }
+                    </style>
+                    <a href="{% url 'sales_return_create' sale.pk %}" class="btn btn-outline-primary btn-text">Return Items <i class="ti ti-arrow-back-up ms-1"></i></a>
+                </li>
+                {% if not returns %}
+                <li>
                     <button type="button" class="btn btn-danger" data-bs-toggle="modal" data-bs-target="#cancelModal">Cancel Receipt <i class="ti ti-ban"></i></button>
                 </li>
+                {% endif %}
             {% endif %}
         </ul>
         <div class="page-btn mt-0">
@@ -59,6 +69,12 @@
                                 <h4>Total Amount</h4>
                                 <h6>{{sale.total_amount|intcomma}}/-</h6>
                             </li>
+                            {% if sale.vat_rate %}
+                            <li>
+                                <h4>VAT included ({{ sale.vat_rate|floatformat:-2 }}%)</h4>
+                                <h6>{{ sale.vat_total|intcomma }}/-{% if organization.tin %} <span class="text-muted fs-12">TIN {{ organization.tin }}</span>{% endif %}</h6>
+                            </li>
+                            {% endif %}
                         </ul>
                     </div>
                 </div>
@@ -116,6 +132,22 @@
                         {% endif %}
                     </div>
                 </div>
+            </div>
+            {% endif %}
+
+            {% if returns %}
+            <div class="alert alert-light border mt-3 mb-0">
+                <strong>Returns:</strong>
+                {% for r in returns %}
+                <div class="mt-1">{{ r.date|date:'Y-m-d' }} &middot; {{ r.reference }}:
+                    {% for i in r.items.all %}{{ i.quantity }} {{ i.sale_item.unit }} {{ i.product.name }}{% if not i.restock %} (damaged){% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}
+                    &middot; UGX {{ r.total|floatformat:0|intcomma }}
+                    {% if r.applied_to_sale %}({{ r.applied_to_sale|floatformat:0|intcomma }} off the balance){% endif %}
+                    {% if r.refund_amount %}({{ r.refund_amount|floatformat:0|intcomma }} refunded){% endif %}
+                    {% if r.credit_amount %}({{ r.credit_amount|floatformat:0|intcomma }} credit){% endif %}
+                </div>
+                {% endfor %}
+                <div class="fs-12 text-muted mt-1">A sale with returns can't be edited or cancelled. <a href="{% url 'sales_return_list' %}">Manage returns</a></div>
             </div>
             {% endif %}
 
@@ -180,6 +212,13 @@
                                 <td class="fw-bold">{{sale.total_amount|intcomma}}/-</td>
                                 {% if sale.is_cancelled %}<td></td>{% endif %}
                             </tr>
+                            {% if sale.vat_rate %}
+                            <tr>
+                                <td colspan="{% if sale.is_cancelled %}5{% else %}4{% endif %}" class="text-end text-muted">VAT included ({{ sale.vat_rate|floatformat:-2 }}%):</td>
+                                <td class="text-muted">{{ sale.vat_total|intcomma }}/-</td>
+                                {% if sale.is_cancelled %}<td></td>{% endif %}
+                            </tr>
+                            {% endif %}
                         </tfoot>
                     </table>
                 </div>
@@ -529,6 +568,9 @@
             <div class="card">
                 <div class="card-body">
                     <h5>Actions</h5>
+                    {% if returns %}
+                    <p class="text-muted mb-0">This sale has returns, so it can't be edited or deleted. To change it, delete its returns on the <a href="{% url 'sales_return_list' %}">Sales Returns</a> page first.</p>
+                    {% else %}
                     <div class="d-flex gap-2">
                         <a href="{% url 'sales_update_view' sale.pk %}" class="btn btn-warning">
                             <i class="ti ti-edit me-1"></i> Edit Sale
@@ -541,6 +583,7 @@
                             </button>
                         </form>
                     </div>
+                    {% endif %}
                 </div>
             </div>
         </div>

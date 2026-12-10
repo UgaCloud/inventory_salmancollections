@@ -64,3 +64,14 @@ def purchase_cash_flow(sender, instance, raw=False, **kwargs):
 @receiver(post_delete, sender=PurchaseOrder)
 def purchase_cash_flow_deleted(sender, instance, **kwargs):
     cash_flows.remove('purchase', instance.pk)
+
+
+@receiver(post_save, sender='app.SupplierPayment')
+def supplier_payment_cash_flow(sender, instance, raw=False, **kwargs):
+    if not raw:
+        cash_flows.sync_supplier_payment(instance)
+
+
+@receiver(post_delete, sender='app.SupplierPayment')
+def supplier_payment_cash_flow_deleted(sender, instance, **kwargs):
+    cash_flows.remove('supplier_payment', instance.pk)

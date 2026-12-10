@@ -1,0 +1,60 @@
+{% extends 'basic/base.html' %}
+
+{% block content %}
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">Closing Date</h4>
+            <h6>{% if lock.lock_date %}Books are closed up to <strong>{{ lock.lock_date|date:'d M Y' }}</strong>{% else %}No closing date: every period is open{% endif %}</h6>
+        </div>
+    </div>
+    <div class="page-btn"><a href="{% url 'audit_log' %}" class="btn btn-outline-secondary">Audit Trail</a></div>
+</div>
+
+<div class="row">
+    <div class="col-lg-6">
+        <div class="card">
+            <div class="card-body">
+                <form method="post">
+                    {% csrf_token %}
+                    <div class="mb-3">
+                        <label for="lock-date" class="form-label">Close the books up to and including</label>
+                        <input type="date" id="lock-date" name="lock_date" class="form-control" value="{{ lock.lock_date|date:'Y-m-d' }}" max="{% now 'Y-m-d' %}">
+                        <div class="form-text">Leave empty and save to reopen every period.</div>
+                    </div>
+                    <div class="mb-3">
+                        <label for="lock-note" class="form-label">Note</label>
+                        <input type="text" id="lock-note" name="note" class="form-control" maxlength="255" value="{{ lock.note }}" placeholder="e.g. November figures sent to the accountant">
+                    </div>
+                    <button type="submit" class="btn btn-primary">Save</button>
+                    {% if lock.updated_by %}<span class="fs-13 text-muted ms-2">Last set by {{ lock.updated_by }}, {{ lock.updated_at|date:'d M Y H:i' }}</span>{% endif %}
+                </form>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="card"><div class="card-body fs-13">
+            <p class="fw-semibold mb-2">What closing does</p>
+            <p>Nothing dated on or before the closing date can be added, changed or deleted: sales and their items, customer payments, returns, purchase orders, supplier payments, expenses, bank transactions, stock adjustments and manual journal entries. Reports for closed months stay exactly as they were.</p>
+            <p class="mb-0">Day-to-day work carries on: an old invoice can still be paid today, an old sale cancelled today, and an old order received today, because those post in the open period. To correct a closed month, record an adjustment today (for example a manual journal entry), or move the closing date back.</p>
+        </div></div>
+    </div>
+</div>
+
+{% if history %}
+<div class="card">
+    <div class="card-header"><h5 class="card-title mb-0">Changes to the closing date</h5></div>
+    <div class="card-body p-0">
+        <table class="table mb-0">
+            <thead class="thead-light"><tr><th>When</th><th>Who</th><th>Change</th></tr></thead>
+            <tbody>
+            {% for h in history %}
+            <tr><td>{{ h.created_at|date:'d M Y H:i' }}</td><td>{{ h.username }}</td>
+                <td>{% for field, values in h.changes.items %}{% if field != 'Updated by' %}<div>{{ field }}: {{ values.0|default:'(none)' }} &rarr; {{ values.1|default:'(none)' }}</div>{% endif %}{% endfor %}</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+{% endblock %}

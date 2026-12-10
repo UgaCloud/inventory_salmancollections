@@ -1,3 +1,4 @@
+from django.utils import timezone
 from django.shortcuts import render, redirect
 from django.contrib.auth import login, logout
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
@@ -175,8 +176,8 @@ def index_view(request):
         # Chart data (JSON serialized)
         "order_stats_json": json.dumps(order_stats),
         "order_stats": order_stats,   # admin calendar
-        "current_month": date.today(),                      # admin calendar heading
-        "selected_end_date": date.today().isoformat(),      # admin close-day form default
+        "current_month": timezone.localdate(),                      # admin calendar heading
+        "selected_end_date": timezone.localdate().isoformat(),      # admin close-day form default
         "sales_chart_data": sales_chart_data,
         "revenue_chart_data": revenue_chart_data,
         "top_categories_chart_json": json.dumps(top_categories_chart),

@@ -1,3 +1,4 @@
+from django.utils import timezone
 from app.models.expense import Expense, ExpenseCategory
 from django.db.models import Sum, Q
 from datetime import date, timedelta
@@ -40,8 +41,8 @@ def get_expenses_linked_to_cashflow(cashflow):
     return Expense.objects.filter(related_cashflow=cashflow)
 
 def get_expenses_expiring_soon(days=30):
-    soon = date.today() + timedelta(days=days)
-    return Expense.objects.filter(date__lte=soon, date__gte=date.today())
+    soon = timezone.localdate() + timedelta(days=days)
+    return Expense.objects.filter(date__lte=soon, date__gte=timezone.localdate())
 
 def get_expense_by_id(expense_id):
     """Return a single expense by its primary key."""

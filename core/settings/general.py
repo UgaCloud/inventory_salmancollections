@@ -59,6 +59,7 @@ MIDDLEWARE = [
     'app.middleware.SessionTimeoutMiddleware',  # Add session timeout middleware
     'app.middleware.ModuleAccessMiddleware',  # Enforce role module access per URL
     'django.contrib.messages.middleware.MessageMiddleware',
+    'app.middleware.FinanceControlsMiddleware',  # Audit trail user + closing date messages
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
 

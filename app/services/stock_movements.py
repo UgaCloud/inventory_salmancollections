@@ -15,6 +15,7 @@ _SOURCES = {
     'purchase': ('Purchase', 'Purchase reversed', 'primary'),
     'sale': ('Sale returned', 'Sale', 'success'),
     'sale_cancel': ('Sale cancelled', 'Sale', 'secondary'),
+    'sale_return': ('Sales return', 'Sales return deleted', 'success'),
     'transfer': ('Transfer in', 'Transfer out', 'info'),
     'transfer_reversal': ('Transfer reversed', 'Transfer reversed', 'info'),
     'adjustment': ('Adjustment (+)', 'Adjustment (−)', 'warning'),
@@ -37,6 +38,8 @@ def _source(movement):
         return 'transfer'
     if upper == 'ADJUSTMENT':
         return 'adjustment'
+    if upper == 'RETURNED':
+        return 'sale_return'
     if upper == 'CANCELLATION':
         return 'sale_cancel'
     if upper == 'SALE':
@@ -60,7 +63,7 @@ def describe_movements(movements):
     def ids(*sources):
         return {m.transaction_id for m in movements if m.source in sources and m.transaction_id}
 
-    receipts = dict(Sales.objects.filter(id__in=ids('sale', 'sale_cancel')).values_list('id', 'receipt_no'))
+    receipts = dict(Sales.objects.filter(id__in=ids('sale', 'sale_cancel', 'sale_return')).values_list('id', 'receipt_no'))
     adjustments = dict(StockAdjustment.objects.filter(id__in=ids('adjustment')).values_list('id', 'reference'))
     orders = set(PurchaseOrder.objects.filter(id__in=ids('purchase')).values_list('id', flat=True))
     transfers = set(StockTransfer.objects.filter(
@@ -77,7 +80,7 @@ def describe_movements(movements):
         m.reference, m.reference_url = '', None
         if not tid:
             continue
-        if m.source in ('sale', 'sale_cancel'):
+        if m.source in ('sale', 'sale_cancel', 'sale_return'):
             if tid in receipts:
                 m.reference = receipts[tid] or f'Sale #{tid}'
                 m.reference_url = reverse('sales_detail', args=[tid])

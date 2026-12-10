@@ -1,0 +1,126 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+    <div class="page-header">
+        <div class="add-item d-flex">
+            <div class="page-title">
+                <h4 class="fw-bold">{{ supplier.name }}: Statement</h4>
+                <h6>
+                    {% if statement.closing > 0 %}The business owes <strong class="text-danger">UGX {{ statement.closing|floatformat:0|intcomma }}</strong>
+                    {% elif statement.closing < 0 %}The supplier holds an advance of <strong class="text-success">UGX {{ statement.closing|floatformat:0|intcomma|cut:'-' }}</strong>
+                    {% else %}Nothing owed{% endif %}
+                    {% if filters.end %} on {{ filters.end }}{% endif %} &middot; Terms: {{ supplier.payment_terms }} ({{ terms_days }} day{{ terms_days|pluralize }})
+                </h6>
+            </div>
+        </div>
+        <div class="page-btn d-flex gap-2">
+            <a href="{% url 'payables' %}" class="btn btn-outline-primary">All payables</a>
+            <a href="{% url 'supplier_payment_list' %}?pay={{ supplier.id }}" class="btn btn-primary"><i class="ti ti-circle-plus me-1"></i>Record Payment</a>
+        </div>
+    </div>
+
+    {% if aging_cards %}
+    <div class="row g-3 mb-3">
+        {% for c in aging_cards %}
+        <div class="col-6 col-md">
+            <div class="card h-100 mb-0"><div class="card-body py-3">
+                <div class="fs-13 text-muted">{{ c.label }}</div>
+                <div class="fs-18 fw-bold {% if c.key != 'not_due' and c.amount > 0 %}text-danger{% endif %}">{{ c.amount|floatformat:0|intcomma }}</div>
+            </div></div>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if open_orders %}
+    <div class="card">
+        <div class="card-header"><h5 class="card-title mb-0">Unpaid orders</h5></div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table mb-0">
+                    <thead class="thead-light">
+                        <tr><th>Order</th><th>Date</th><th>Due</th><th class="text-end">Total (UGX)</th><th class="text-end">Paid (UGX)</th><th class="text-end">Owed (UGX)</th><th></th></tr>
+                    </thead>
+                    <tbody>
+                        {% for row in open_orders %}
+                        <tr>
+                            <td><a href="{% url 'purchase_order_item_list' row.order.id %}">PO-{{ row.order.id }}</a></td>
+                            <td>{{ row.order.purchase_date|date:'Y-m-d' }}</td>
+                            <td>{{ row.due_date|date:'Y-m-d' }}{% if row.days_overdue %} <span class="badge bg-danger-subtle text-danger">{{ row.days_overdue }} day{{ row.days_overdue|pluralize }} overdue</span>{% endif %}</td>
+                            <td class="text-end">{{ row.order.total_cost|floatformat:0|intcomma }}</td>
+                            <td class="text-end">{{ row.order.paid_total|floatformat:0|intcomma }}</td>
+                            <td class="text-end fw-semibold">{{ row.balance_due|floatformat:0|intcomma }}</td>
+                            <td class="text-end"><a href="{% url 'supplier_payment_list' %}?pay={{ supplier.id }}&po={{ row.order.id }}" class="btn btn-sm btn-outline-primary">Pay</a></td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    <div class="card">
+        <div class="card-header">
+            <form method="get" class="row g-2 align-items-end">
+                <div class="col-sm-4 col-md-3">
+                    <label for="st-start" class="form-label">From</label>
+                    <input type="date" id="st-start" name="start" value="{{ filters.start }}" class="form-control">
+                </div>
+                <div class="col-sm-4 col-md-3">
+                    <label for="st-end" class="form-label">To</label>
+                    <input type="date" id="st-end" name="end" value="{{ filters.end }}" class="form-control">
+                </div>
+                <div class="col-sm-4 col-md-3 d-flex gap-2">
+                    <button type="submit" class="btn btn-primary">Show</button>
+                    <a href="{% url 'supplier_statement' supplier.id %}" class="btn btn-outline-secondary">All dates</a>
+                </div>
+            </form>
+        </div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table mb-0">
+                    <thead class="thead-light">
+                        <tr>
+                            <th>Date</th>
+                            <th>Reference</th>
+                            <th>Details</th>
+                            <th class="text-end">Owed (UGX)</th>
+                            <th class="text-end">Paid (UGX)</th>
+                            <th class="text-end">Balance (UGX)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% if filters.start %}
+                        <tr class="table-light">
+                            <td>{{ filters.start }}</td><td></td><td>Opening balance</td><td></td><td></td>
+                            <td class="text-end fw-semibold">{{ statement.opening|floatformat:0|intcomma }}</td>
+                        </tr>
+                        {% endif %}
+                        {% for line in statement.lines %}
+                        <tr>
+                            <td>{{ line.date|date:'Y-m-d' }}</td>
+                            <td>{% if line.url_order %}<a href="{% url 'purchase_order_item_list' line.url_order %}">{{ line.reference }}</a>{% else %}{{ line.reference }}{% endif %}</td>
+                            <td>{{ line.kind }}: {{ line.description }}</td>
+                            <td class="text-end">{% if line.owed %}{{ line.owed|floatformat:0|intcomma }}{% endif %}</td>
+                            <td class="text-end">{% if line.paid %}{{ line.paid|floatformat:0|intcomma }}{% endif %}</td>
+                            <td class="text-end fw-semibold">{{ line.balance|floatformat:0|intcomma }}</td>
+                        </tr>
+                        {% empty %}
+                        <tr><td colspan="6" class="text-center text-muted py-4">No purchases or payments{% if filters.start or filters.end %} in these dates{% endif %}.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                    {% if statement.lines %}
+                    <tfoot>
+                        <tr class="table-light">
+                            <td colspan="5" class="text-end fw-bold">Closing balance</td>
+                            <td class="text-end fw-bold">{{ statement.closing|floatformat:0|intcomma }}</td>
+                        </tr>
+                    </tfoot>
+                    {% endif %}
+                </table>
+            </div>
+        </div>
+    </div>
+{% endblock %}

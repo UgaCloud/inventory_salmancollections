@@ -91,7 +91,8 @@ class BankAccount(models.Model):
 class BankTransaction(models.Model):
     bank_account = models.ForeignKey(BankAccount, on_delete=models.CASCADE, related_name='transactions')
     store = models.ForeignKey('app.StoreLocation', on_delete=models.CASCADE)
-    date = models.DateField(auto_now_add=True)
+    # The day the money moved (defaults to today; can be backdated)
+    date = models.DateField(default=timezone.localdate)
     amount = models.DecimalField(max_digits=12, decimal_places=0)
     transaction_type = models.CharField(max_length=20, choices=TRANSACTION_TYPES)
     # Deposits / withdrawals: moved from / to a store's till (cash), or new
@@ -102,6 +103,19 @@ class BankTransaction(models.Model):
     user = models.CharField(max_length=50)
     note = models.TextField(blank=True, null=True)
     related_cashflow = models.ForeignKey('CashFlow', on_delete=models.SET_NULL, null=True, blank=True, related_name='bank_transactions')
+    # Payments and receipts: what the money was for (the journal posts the
+    # other side here; without it, to Suspense)
+    account = models.ForeignKey('app.Account', on_delete=models.PROTECT, null=True, blank=True,
+                                related_name='bank_transactions', verbose_name='What it was for',
+                                help_text='Payments and receipts only: the account it belongs to, e.g. VAT payable, '
+                                          'an expense, a loan.')
+    # A transfer between two of the business's accounts is recorded as a
+    # TRANSFER_OUT and a TRANSFER_IN pointing at each other (app/services/bank.py)
+    transfer_peer = models.OneToOneField('self', on_delete=models.SET_NULL, null=True, blank=True,
+                                         related_name='+', editable=False)
+    # Set when the transaction is ticked off against a bank statement
+    reconciliation = models.ForeignKey('app.BankReconciliation', on_delete=models.SET_NULL, null=True, blank=True,
+                                       related_name='transactions', editable=False)
 
     @property
     def is_inflow(self):
@@ -115,8 +129,30 @@ class BankTransaction(models.Model):
     def abs_amount(self):
         return abs(self.amount)
 
+    @property
+    def signed_amount(self):
+        """+ money into the account, - money out (amounts are stored positive)."""
+        from app.selectors.finance_selectors import BANK_IN_TYPES
+        return self.amount if self.transaction_type in BANK_IN_TYPES else -self.amount
+
     def __str__(self):
         return f"{self.get_transaction_type_display()} {self.amount} on {self.date} ({self.bank_account})"
+
+
+class BankReconciliation(models.Model):
+    """A bank statement agreed with the books: its closing balance on statement_date
+    equals the account's opening balance plus every transaction ticked off so far."""
+    bank_account = models.ForeignKey(BankAccount, on_delete=models.CASCADE, related_name='reconciliations')
+    statement_date = models.DateField()
+    statement_balance = models.DecimalField(max_digits=14, decimal_places=0)
+    reconciled_by = models.CharField(max_length=150, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-statement_date', '-id']
+
+    def __str__(self):
+        return f'{self.bank_account} reconciled to {self.statement_date}'
 
 class PaymentMethod(models.Model):
     name = models.CharField(max_length=50, unique=True)

@@ -1,0 +1,130 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">{% if entry %}Edit Manual Entry{% else %}Manual Journal Entry{% endif %}</h4>
+            <h6>For things no other page records: owner's capital or drawings, opening balances, depreciation, corrections.</h6>
+        </div>
+    </div>
+    <div class="page-btn"><a href="{% url 'journal' %}" class="btn btn-secondary">Back to Journal</a></div>
+</div>
+
+<form method="post" id="je-form">
+    {% csrf_token %}
+    <div class="card">
+        <div class="card-body">
+            <div class="row g-3">
+                <div class="col-md-3">
+                    <label for="je-date" class="form-label">Date<span class="text-danger">*</span></label>
+                    <input type="date" name="date" id="je-date" class="form-control" required
+                           value="{% if posted.date %}{{ posted.date }}{% elif entry %}{{ entry.date|date:'Y-m-d' }}{% else %}{% now 'Y-m-d' %}{% endif %}">
+                </div>
+                <div class="col-md-3">
+                    <label for="je-ref" class="form-label">Reference</label>
+                    <input type="text" name="reference" id="je-ref" class="form-control" maxlength="100"
+                           value="{% if posted %}{{ posted.reference }}{% else %}{{ entry.reference|default:'' }}{% endif %}">
+                </div>
+                <div class="col-md-6">
+                    <label for="je-desc" class="form-label">Description</label>
+                    <input type="text" name="description" id="je-desc" class="form-control" maxlength="255"
+                           value="{% if posted %}{{ posted.description }}{% else %}{{ entry.description|default:'' }}{% endif %}"
+                           placeholder="e.g. Opening cash in the Main till">
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table mb-0 align-middle" id="je-lines">
+                    <thead class="thead-light">
+                        <tr><th style="width:38%">Account</th><th>Memo</th><th style="width:15%" class="text-end">Debit</th><th style="width:15%" class="text-end">Credit</th><th style="width:40px"></th></tr>
+                    </thead>
+                    <tbody>
+                        {% for r in rows %}
+                        <tr>
+                            <td><select class="form-select form-select-sm acc" aria-label="Account">
+                                <option value="">Choose account</option>
+                                {% for a in accounts %}<option value="{{ a.pk }}" {% if r.account == a.pk %}selected{% endif %}>{{ a.code }} {{ a.name }}</option>{% endfor %}
+                            </select></td>
+                            <td><input type="text" class="form-control form-control-sm memo" value="{{ r.memo }}" aria-label="Memo"></td>
+                            <td><input type="number" min="0" step="1" class="form-control form-control-sm text-end debit" value="{{ r.debit|default_if_none:'' }}" aria-label="Debit"></td>
+                            <td><input type="number" min="0" step="1" class="form-control form-control-sm text-end credit" value="{{ r.credit|default_if_none:'' }}" aria-label="Credit"></td>
+                            <td><button type="button" class="btn btn-link text-danger p-0 remove" title="Remove line">&times;</button></td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                    <tfoot>
+                        <tr class="table-light fw-bold">
+                            <td><button type="button" class="btn btn-sm btn-outline-primary" id="add-line">Add line</button></td>
+                            <td class="text-end" id="je-diff"></td>
+                            <td class="text-end" id="je-debit">0</td>
+                            <td class="text-end" id="je-credit">0</td>
+                            <td></td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+        </div>
+        <div class="card-footer d-flex justify-content-between align-items-center">
+            <span class="fs-13 text-muted">Each line is a debit or a credit. Debits and credits must be equal.<br>
+                Opening balances: post against 3900 Opening balance equity (e.g. Dr Cash on hand, Cr Opening balance equity).</span>
+            <button type="submit" class="btn btn-primary" id="je-save">Save Entry</button>
+        </div>
+    </div>
+    <input type="hidden" name="line_count" id="line-count">
+</form>
+{% endblock %}
+
+{% block custom_JS %}
+<script>
+{
+    const form = document.getElementById('je-form');
+    const body = document.querySelector('#je-lines tbody');
+    const fmt = n => Math.round(n).toLocaleString();
+    const update = () => {
+        let d = 0, c = 0;
+        body.querySelectorAll('tr').forEach(tr => {
+            d += Number(tr.querySelector('.debit').value) || 0;
+            c += Number(tr.querySelector('.credit').value) || 0;
+        });
+        document.getElementById('je-debit').textContent = fmt(d);
+        document.getElementById('je-credit').textContent = fmt(c);
+        const diff = document.getElementById('je-diff');
+        diff.textContent = d === c ? (d ? 'Balanced' : '') : `Out by ${fmt(Math.abs(d - c))}`;
+        diff.className = 'text-end ' + (d === c ? 'text-success' : 'text-danger');
+        document.getElementById('je-save').disabled = !(d && d === c);
+    };
+    body.addEventListener('input', (e) => {
+        // a line is a debit or a credit: typing in one clears the other
+        const tr = e.target.closest('tr');
+        if (e.target.classList.contains('debit') && e.target.value) tr.querySelector('.credit').value = '';
+        if (e.target.classList.contains('credit') && e.target.value) tr.querySelector('.debit').value = '';
+        update();
+    });
+    body.addEventListener('click', (e) => {
+        if (e.target.classList.contains('remove') && body.rows.length > 2) { e.target.closest('tr').remove(); update(); }
+    });
+    document.getElementById('add-line').addEventListener('click', () => {
+        const tr = body.rows[body.rows.length - 1].cloneNode(true);
+        tr.querySelectorAll('input').forEach(i => i.value = '');
+        tr.querySelector('select').value = '';
+        body.appendChild(tr);
+    });
+    form.addEventListener('submit', () => {
+        [...body.rows].forEach((tr, i) => {
+            tr.querySelector('.acc').name = `account_${i}`;
+            tr.querySelector('.memo').name = `memo_${i}`;
+            tr.querySelector('.debit').name = `debit_${i}`;
+            tr.querySelector('.credit').name = `credit_${i}`;
+        });
+        document.getElementById('line-count').value = body.rows.length;
+    });
+    update();
+}
+</script>
+{% endblock %}

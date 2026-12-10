@@ -1,0 +1,2 @@
+{% load humanize %}<tr><td class="ps-4">{% if r.account %}<a href="{% url 'account_ledger' r.account.pk %}?end={{ as_of|date:'Y-m-d' }}">{{ r.label }}</a>{% else %}<a href="{% url 'income_statement' %}?start=2000-01-01&end={{ as_of|date:'Y-m-d' }}">{{ r.label }}</a>{% endif %}</td>
+<td class="text-end {% if r.amount < 0 %}text-danger{% endif %}">{{ r.amount|floatformat:0|intcomma }}</td></tr>

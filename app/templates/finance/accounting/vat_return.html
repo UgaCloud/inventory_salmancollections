@@ -1,0 +1,105 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+<style>
+.stmt td { padding: .45rem 1rem; }
+.stmt .sec td { font-weight: 700 !important; background: #f7f7f7; color: #212b36; }
+.stmt .sub td { font-weight: 600 !important; border-top: 1px solid #999; }
+.stmt .grand td { font-weight: 700 !important; font-size: 1.05rem; border-top: 2px solid #333; border-bottom: 3px double #333; }
+@media print { .header, .sidebar, .no-print, #djDebug { display: none !important; } .page-wrapper { margin: 0 !important; padding: 0 !important; } }
+</style>
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">VAT Return</h4>
+            <h6>{{ start|date:'d M Y' }} to {{ end|date:'d M Y' }}{% if organization.tin %} &middot; TIN {{ organization.tin }}{% endif %}</h6>
+        </div>
+    </div>
+    <div class="page-btn d-flex gap-2 no-print">
+        <a href="{% url 'account_ledger' account.pk %}?start={{ start|date:'Y-m-d' }}&end={{ end|date:'Y-m-d' }}" class="btn btn-outline-secondary">VAT account</a>
+        <a href="{% url 'journal_entry_new' %}" class="btn btn-outline-secondary">Record a VAT payment</a>
+        <div class="dropdown">
+            <button class="btn btn-primary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">Export</button>
+            <ul class="dropdown-menu dropdown-menu-end">
+                <li><a class="dropdown-item" href="?{{ query }}&export=pdf">PDF</a></li>
+                <li><a class="dropdown-item" href="?{{ query }}&export=excel">Excel</a></li>
+                <li><a class="dropdown-item" href="?{{ query }}&export=csv">CSV</a></li>
+                <li><a class="dropdown-item" href="#" onclick="window.print(); return false;">Print</a></li>
+            </ul>
+        </div>
+    </div>
+</div>
+
+{% if not enabled %}<div class="alert alert-warning no-print">The business is not VAT registered, so new sales carry no VAT. Turn it on in Settings &gt; Company Profile.</div>{% endif %}
+
+<form method="get" class="d-flex gap-2 align-items-end mb-3 no-print flex-wrap">
+    <div><label for="p-start" class="form-label mb-1">From</label>
+        <input type="date" id="p-start" name="start" value="{{ start|date:'Y-m-d' }}" class="form-control"></div>
+    <div><label for="p-end" class="form-label mb-1">To</label>
+        <input type="date" id="p-end" name="end" value="{{ end|date:'Y-m-d' }}" class="form-control"></div>
+    <button type="submit" class="btn btn-primary">Show</button>
+</form>
+
+<div class="row">
+    <div class="col-lg-6">
+        <div class="card"><div class="card-body p-0">
+            <table class="table mb-0 stmt"><tbody>
+                <tr><td>VAT on sales</td><td class="text-end">{{ sales_vat|floatformat:0|intcomma }}</td></tr>
+                <tr><td class="ps-4">Less: VAT on cancelled sales</td><td class="text-end">{{ cancelled_vat|floatformat:0|intcomma }}</td></tr>
+                <tr><td class="ps-4">Less: VAT on returned goods</td><td class="text-end">{{ returned_vat|floatformat:0|intcomma }}</td></tr>
+                <tr class="sub"><td>Output VAT</td><td class="text-end">{{ output_vat|floatformat:0|intcomma }}</td></tr>
+                <tr><td>Less: input VAT on purchases</td><td class="text-end">{{ input_vat|floatformat:0|intcomma }}</td></tr>
+                <tr class="grand"><td>VAT payable for the period</td><td class="text-end{% if net_vat < 0 %} text-success{% endif %}">{{ net_vat|floatformat:0|intcomma }}</td></tr>
+            </tbody></table>
+        </div></div>
+    </div>
+    <div class="col-lg-6">
+        <div class="card"><div class="card-body p-0">
+            <table class="table mb-0 stmt"><tbody>
+                <tr><td>Owed at the start of the period</td><td class="text-end">{{ owed_before|floatformat:0|intcomma }}</td></tr>
+                <tr><td>Plus: VAT payable for the period</td><td class="text-end">{{ net_vat|floatformat:0|intcomma }}</td></tr>
+                <tr><td>Less: paid in the period</td><td class="text-end">{{ paid|floatformat:0|intcomma }}</td></tr>
+                <tr class="grand"><td>Owed at the end of the period</td><td class="text-end">{{ owed_after|floatformat:0|intcomma }}</td></tr>
+            </tbody></table>
+        </div></div>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-lg-7">
+        <div class="card"><div class="card-header"><h5 class="card-title mb-0">Sales with VAT</h5></div>
+            <div class="card-body p-0"><div class="table-responsive">
+            <table class="table mb-0">
+                <thead class="thead-light"><tr><th>Date</th><th>Receipt</th><th>Customer</th><th class="text-end">Total</th><th class="text-end">VAT</th></tr></thead>
+                <tbody>
+                {% for s in sales %}
+                <tr{% if s.is_cancelled %} class="text-muted"{% endif %}><td>{{ s.sale_date|date:'d M Y' }}</td>
+                    <td><a href="{% url 'sales_detail' s.pk %}">{{ s.receipt_no }}</a>{% if s.is_cancelled %} <span class="badge bg-secondary">cancelled</span>{% endif %}</td>
+                    <td>{{ s.customer|default:'Walk-in' }}</td>
+                    <td class="text-end">{{ s.total_amount|intcomma }}</td>
+                    <td class="text-end">{{ s.vat|default:0|intcomma }}</td></tr>
+                {% empty %}<tr><td colspan="5" class="text-muted">No sales with VAT in this period</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div></div></div>
+    </div>
+    <div class="col-lg-5">
+        <div class="card"><div class="card-header"><h5 class="card-title mb-0">Purchases with input VAT</h5></div>
+            <div class="card-body p-0"><div class="table-responsive">
+            <table class="table mb-0">
+                <thead class="thead-light"><tr><th>Order</th><th>Supplier</th><th class="text-end">Total</th><th class="text-end">VAT</th></tr></thead>
+                <tbody>
+                {% for o in purchases %}
+                <tr><td><a href="{% url 'purchase_order_item_list' o.pk %}">PO-{{ o.pk }}</a></td><td>{{ o.supplier }}</td>
+                    <td class="text-end">{{ o.total_cost|floatformat:0|intcomma }}</td>
+                    <td class="text-end">{{ o.vat_amount|floatformat:0|intcomma }}</td></tr>
+                {% empty %}<tr><td colspan="4" class="text-muted">No purchases with VAT received in this period</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div></div></div>
+    </div>
+</div>
+<p class="text-muted fs-13 no-print">Prices include VAT, so the VAT in each sale is worked out from its total at the rate in force on the day (products marked VAT exempt carry none).
+Input VAT is the VAT entered on each purchase order, counted when the goods are received. To record paying the tax authority, add a journal entry: debit VAT payable, credit the bank or cash account it was paid from.</p>
+{% endblock %}

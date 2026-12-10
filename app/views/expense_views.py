@@ -1,3 +1,4 @@
+from django.utils import timezone
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib.auth.decorators import login_required
 from django.urls import reverse
@@ -155,3 +156,57 @@ def expensecategory_delete(request, pk):
     messages.success(request, 'Expense category deleted.' + (
         f' {used} expense{"s" if used != 1 else ""} now {"have" if used != 1 else "has"} no category.' if used else ''))
     return redirect(expensecategory_list_view)
+
+
+@login_required
+def expense_report_view(request):
+    from datetime import date
+    from app.models.products import StoreLocation
+    from app.services.expense_report import expense_report
+
+    def day(name, default):
+        try:
+            return date.fromisoformat(request.GET.get(name) or '') if request.GET.get(name) else default
+        except ValueError:
+            return default
+
+    today = timezone.localdate()
+    start = day('start', today.replace(month=1, day=1))
+    end = day('end', today)
+    if end < start:
+        start, end = end, start
+    store_id = request.GET.get('store') or ''
+    store = StoreLocation.objects.filter(pk=store_id).first() if store_id.isdigit() else None
+    data = expense_report(start, end, store)
+
+    if request.GET.get('export') in ('csv', 'excel', 'pdf'):
+        from app.views.accounting_views import _export
+        r0 = lambda v: round(v or 0)
+        pct = lambda v: f'{v:.1f}%' if v is not None else ''
+        sections = [
+            dict(title='By category', columns=['Category', 'Amount', 'Share', 'Previous period', 'Change'],
+                 rows=[[c['name'], r0(c['total']), pct(c['share']), r0(c['previous']), r0(c['change'])]
+                       for c in data['categories']],
+                 total=['Total', r0(data['total']), '100%' if data['total'] else '', r0(data['previous_total']),
+                        r0(data['change'])]),
+            dict(title='By month', columns=['Category'] + [f'{m:%b %Y}' for m in data['months']],
+                 rows=[[c['name']] + [r0(v) for v in c['months']] for c in data['categories']],
+                 total=['Total'] + [r0(v) for v in data['month_totals']]),
+            dict(title='By store', columns=['Store', 'Amount', 'Expenses', 'Share'],
+                 rows=[[s['name'], r0(s['total']), s['count'], pct(s['share'])] for s in data['by_store']]),
+            dict(title='By payment method', columns=['Paid by', 'Amount', 'Expenses', 'Share'],
+                 rows=[[m['name'], r0(m['total']), m['count'], pct(m['share'])] for m in data['methods']]),
+            dict(title='Largest expenses', columns=['Description', 'Date', 'Category', 'Store', 'Amount'],
+                 rows=[[e.description or e.reference or '-', f'{e.date:%d %b %Y}', str(e.category or '-'),
+                        e.store.name, r0(e.amount)] for e in data['largest']]),
+        ]
+        scope = f"{start:%d %b %Y} to {end:%d %b %Y}" + (f', {store.name}' if store else ', all stores')
+        return _export(request, dict(title='Expense Report', subtitle=scope, sheet='Expenses',
+                                     filename=f'expense-report-{start}-{end}',
+                                     notes=[f"Previous period: {data['previous_start']:%d %b %Y} to "
+                                            f"{data['previous_end']:%d %b %Y}."],
+                                     sections=sections))
+    params = request.GET.copy()
+    params.pop('export', None)
+    return render(request, 'expenses/expense_report.html', dict(
+        data, stores=StoreLocation.objects.order_by('name'), selected_store=store_id, query=params.urlencode()))

@@ -12,6 +12,7 @@ import decimal
 import io
 import calendar
 from .reports import InventoryReports
+from app.services.profit import profit_and_loss
 from django.utils import timezone
 from app.models.transactions import *
 from app.models.products import *
@@ -155,7 +156,7 @@ def purchase_details(request):
     Purchase Performance Dashboard view.
     Matches: reports/purchase_details.html
     """
-    today = timezone.now().date()
+    today = timezone.localdate()
 
     # ── Filters from request ────────────────────────────────────────────────
     supplier_id  = request.GET.get('supplier', '')
@@ -407,7 +408,7 @@ def get_purchase_trend_data_corrected(report_type, start_date, end_date):
     """
     if report_type == 'monthly':
         periods = []
-        today = timezone.now().date()
+        today = timezone.localdate()
         
         # Get last 6 months including current
         for i in range(5, -1, -1):
@@ -497,7 +498,7 @@ def get_po_status_data_consistent(start_date, end_date):
         payment_status = 'pending'
         if order.status.lower() == 'completed':
             payment_status = 'paid'
-        elif order.expected_date and order.expected_date < timezone.now().date():
+        elif order.expected_date and order.expected_date < timezone.localdate():
             payment_status = 'overdue'
         
         order_details.append({
@@ -588,7 +589,7 @@ def get_expiry_data_with_correct_status(start_date, end_date):
     """
     Get expiry tracking data with CORRECT status logic
     """
-    today = timezone.now().date()
+    today = timezone.localdate()
     expiry_data = []
     
     # Get all batches, not just recent ones
@@ -721,7 +722,7 @@ def _purchase_export_scope(request):
     if start_date and end_date:
         period_label = f"{start_date:%d %b %Y} to {end_date:%d %b %Y}"
     else:
-        today = timezone.now().date()
+        today = timezone.localdate()
         dates = PurchaseOrder.objects.aggregate(first=Min('purchase_date'), last=Max('purchase_date'))
         start_date = dates['first'] or today
         end_date = max(dates['last'] or today, today)
@@ -743,7 +744,7 @@ def export_purchase_csv(request):
     
     writer = csv.writer(response)
     
-    today = timezone.now().date()
+    today = timezone.localdate()
     start_date, end_date, period_label, filtered_orders = _purchase_export_scope(request)
     
     # Write header information
@@ -1052,7 +1053,7 @@ def export_purchase_pdf(request):
         # Parse dates
         # No (valid) range: all purchases, like the report page (this used to
         # default to the current month, so the export ignored the page)
-        today = timezone.now().date()
+        today = timezone.localdate()
         start_date = end_date = None
         if date_from and date_to:
             try:
@@ -1666,7 +1667,7 @@ def export_purchase_excel(request):
     period = request.GET.get('period', '')
     store_id = request.GET.get('store')
     
-    today = timezone.now().date()
+    today = timezone.localdate()
     start_date, end_date, period_label, filtered_orders = _purchase_export_scope(request)
     
     # Create Excel workbook
@@ -2242,7 +2243,7 @@ def sales_details(request):
 
     # ─── 6. Today's summary (always unfiltered by store/payment/status) ─────────
 
-    today = date.today()
+    today = timezone.localdate()
     today_qs = Sales.objects.filter(sale_date=today, is_cancelled=False)
     today_sales        = today_qs.aggregate(total=Sum('total_amount'))['total'] or 0
     today_transactions = today_qs.count()
@@ -2594,7 +2595,7 @@ def export_sales_pdf(request):
     response['Content-Disposition'] = f'attachment; filename="{filename}"'
     
     # Parse dates
-    today = timezone.now().date()
+    today = timezone.localdate()
     if date_from and date_to:
         try:
             start_date = date.fromisoformat(date_from)
@@ -3363,7 +3364,7 @@ def inventory_details(request):
     Inventory Status Dashboard view.
     Matches: reports/inventory_details.html
     """
-    today = timezone.now().date()
+    today = timezone.localdate()
 
     # ── Filters ─────────────────────────────────────────────────────────────
     store_id      = request.GET.get('store', '')
@@ -3700,7 +3701,7 @@ def export_inventory_pdf(request):
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         
         # Get current date for report
-        today = timezone.now().date()
+        today = timezone.localdate()
         
         # Create PDF directly with response
         doc = SimpleDocTemplate(response, pagesize=letter, 
@@ -4398,7 +4399,7 @@ def transfer_details(request):
     Transfer & Movement Reports view.
     Matches: reports/transfer_details.html
     """
-    today = timezone.now().date()
+    today = timezone.localdate()
 
     # ── Filters ──────────────────────────────────────────────────────────────
     from_store_id = request.GET.get('from_store', '')
@@ -4579,7 +4580,7 @@ def export_transfer_pdf(request):
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         
         # Parse dates
-        today = timezone.now().date()
+        today = timezone.localdate()
         if date_from and date_to:
             try:
                 start_date = date.fromisoformat(date_from)
@@ -5303,7 +5304,7 @@ def stockadj_details(request):
     Stock Adjustment Reports view.
     Matches: reports/stockadj_details.html
     """
-    today = timezone.now().date()
+    today = timezone.localdate()
 
     # ── Filters ──────────────────────────────────────────────────────────────
     store_id        = request.GET.get('store_id', '')
@@ -5551,7 +5552,7 @@ def export_stockadj_pdf(request):
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         
         # Parse dates
-        today = timezone.now().date()
+        today = timezone.localdate()
         if date_from and date_to:
             try:
                 start_date = date.fromisoformat(date_from)
@@ -6147,7 +6148,7 @@ def purchase_cost_per_base_unit(purchase_items):
 
 @login_required
 def financial_details(request):
-    end_date = timezone.now().date()
+    end_date = timezone.localdate()
     start_date = end_date - timedelta(days=90)
 
     date_range = request.GET.get('date_range')
@@ -6160,292 +6161,11 @@ def financial_details(request):
             pass
 
     store_id = request.GET.get('store')
-    sales_filter = {'order__store_id': store_id} if store_id else {}
-    purchase_filter = {}
-    if store_id:
-        purchase_filter['order__store_id'] = store_id
 
-    # ---------------------
-    # EXPRESSIONS
-    # ---------------------
-    REVENUE_EXPR = ExpressionWrapper(
-        F('sale_price') * F('quantity'),
-        output_field=DecimalField(max_digits=12, decimal_places=2)
-    )
-    
-    COST_EXPR = ExpressionWrapper(
-        F('unit_cost') * F('quantity'),
-        output_field=DecimalField(max_digits=12, decimal_places=2)
-    )
-
-    # ---------------------
-    # SALES (Revenue)
-    # ---------------------
-    sales_items = SalesItem.objects.filter(
-        order__sale_date__range=[start_date, end_date],
-        **sales_filter
-    ).select_related('product', 'product__category', 'order')
-
-    total_revenue = sales_items.aggregate(
-        total=Sum(REVENUE_EXPR)
-    )['total'] or Decimal('0')
-
-    # ---------------------
-    # PROPER COGS CALCULATION
-    # Using average cost method for simplicity
-    # ---------------------
-    total_cogs = Decimal('0')
-    product_cogs_map = {}
-    
-    # First, get all unique products sold
-    sold_products = sales_items.values('product_id').distinct()
-    
-    for sold_product in sold_products:
-        product_id = sold_product['product_id']
-        
-        # Get total quantity sold for this product
-        product_sales = sales_items.filter(product_id=product_id).aggregate(
-            total_quantity=Sum('base_quantity'),
-            total_revenue=Sum(REVENUE_EXPR)
-        )
-        
-        total_quantity_sold = product_sales['total_quantity'] or 0
-        
-        if total_quantity_sold > 0:
-            # Get average purchase cost for this product
-            # Look for purchases before the sale date range (FIFO principle)
-            avg_cost_result = PurchaseOrderItem.objects.filter(
-                product_id=product_id,
-                order__purchase_date__lte=end_date  # Purchases up to the report end date
-            )
-            avg_cost = purchase_cost_per_base_unit(avg_cost_result)
-            
-            # Calculate COGS for this product
-            product_cogs = avg_cost * total_quantity_sold
-            total_cogs += product_cogs
-            product_cogs_map[product_id] = {
-                'avg_cost': float(avg_cost),
-                'quantity_sold': total_quantity_sold,
-                'cogs': float(product_cogs)
-            }
-
-    # If no proper COGS data, use estimated 60% COGS ratio
-    if total_cogs == 0 and total_revenue > 0:
-        total_cogs = total_revenue * Decimal('0.60')  # 60% COGS, 40% margin
-    
-    # Calculate financial metrics
-    cogs_ratio = (total_cogs / total_revenue * 100) if total_revenue else Decimal('0')
-    gross_profit = total_revenue - total_cogs
-    gross_margin = (gross_profit / total_revenue * 100) if total_revenue else Decimal('0')
-
-    # ---------------------
-    # MONTHLY TRENDS with PROPER COGS
-    # ---------------------
-    monthly_trends = []
-    
-    # Get all months in the date range
-    current_month = start_date.replace(day=1)
-    while current_month <= end_date.replace(day=1):
-        month_start = current_month
-        month_end = (current_month + timedelta(days=32)).replace(day=1) - timedelta(days=1)
-        
-        # Revenue for this month
-        month_sales = sales_items.filter(
-            order__sale_date__range=[month_start, month_end]
-        )
-        
-        month_revenue = month_sales.aggregate(
-            total=Sum(REVENUE_EXPR)
-        )['total'] or Decimal('0')
-        
-        # Calculate COGS for this month using product-level data
-        month_cogs = Decimal('0')
-        
-        if month_revenue > 0:
-            # Get unique products sold this month
-            month_products = month_sales.values('product_id').distinct()
-            
-            for product in month_products:
-                product_id = product['product_id']
-                
-                # Get quantity sold this month for this product
-                product_month_sales = month_sales.filter(
-                    product_id=product_id
-                ).aggregate(
-                    quantity=Sum('base_quantity')
-                )
-                
-                quantity_sold = product_month_sales['quantity'] or 0
-                
-                if quantity_sold > 0:
-                    # Use average cost from our product map
-                    if product_id in product_cogs_map:
-                        avg_cost = Decimal(str(product_cogs_map[product_id]['avg_cost']))
-                    else:
-                        # Fallback to average purchase cost
-                        avg_cost_result = PurchaseOrderItem.objects.filter(
-                            product_id=product_id
-                        )
-                        avg_cost = purchase_cost_per_base_unit(avg_cost_result)
-                    
-                    month_cogs += avg_cost * quantity_sold
-        
-        # If no proper COGS, use estimated
-        if month_cogs == 0 and month_revenue > 0:
-            month_cogs = month_revenue * Decimal('0.60')
-        
-        # Calculate profit and margin
-        month_profit = month_revenue - month_cogs
-        month_margin = (month_profit / month_revenue * 100) if month_revenue else Decimal('0')
-        
-        monthly_trends.append({
-            'month': current_month.strftime('%Y-%m'),
-            'date': current_month.strftime('%b %Y'),
-            'revenue': float(month_revenue),
-            'cogs': float(month_cogs),
-            'profit': float(month_profit),
-            'margin': float(month_margin)
-        })
-        
-        # Move to next month
-        current_month = (current_month + timedelta(days=32)).replace(day=1)
-
-    # Convert to dictionary for template
-    monthly_trends_dict = {item['month']: item for item in monthly_trends}
-
-    # ---------------------
-    # CATEGORY PERFORMANCE with PROPER COGS
-    # ---------------------
-    category_performance = []
-    
-    # Get all categories from sales
-    sales_by_category = sales_items.values(
-        'product__category__id', 'product__category__name'
-    ).annotate(
-        revenue=Sum(REVENUE_EXPR),
-        quantity=Sum('base_quantity')
-    ).order_by('-revenue')
-    
-    for cat_data in sales_by_category:
-        category_id = cat_data['product__category__id']
-        category_name = cat_data['product__category__name'] or 'Uncategorized'
-        revenue = cat_data['revenue'] or Decimal('0')
-        quantity = cat_data['quantity'] or 0
-        
-        # Calculate COGS for this category using products in the category
-        category_cogs = Decimal('0')
-        
-        if revenue > 0:
-            # Get products in this category that were sold
-            category_products = sales_items.filter(
-                product__category_id=category_id
-            ).values('product_id').distinct()
-            
-            for product in category_products:
-                product_id = product['product_id']
-                
-                # Get quantity sold for this product in this category
-                product_sales = sales_items.filter(
-                    product_id=product_id,
-                    product__category_id=category_id
-                ).aggregate(
-                    quantity=Sum('base_quantity')
-                )
-                
-                product_quantity = product_sales['quantity'] or 0
-                
-                if product_quantity > 0:
-                    # Use average cost from our product map
-                    if product_id in product_cogs_map:
-                        avg_cost = Decimal(str(product_cogs_map[product_id]['avg_cost']))
-                    else:
-                        # Fallback to average purchase cost
-                        avg_cost_result = PurchaseOrderItem.objects.filter(
-                            product_id=product_id
-                        )
-                        avg_cost = purchase_cost_per_base_unit(avg_cost_result)
-                    
-                    category_cogs += avg_cost * product_quantity
-        
-        # If no proper COGS, use estimated
-        if category_cogs == 0 and revenue > 0:
-            category_cogs = revenue * Decimal('0.60')
-        
-        profit = revenue - category_cogs
-        margin = (profit / revenue * 100) if revenue else Decimal('0')
-        
-        category_performance.append({
-            'category': {
-                'id': category_id,
-                'name': category_name
-            },
-            'revenue': float(revenue),
-            'cogs': float(category_cogs),
-            'profit': float(profit),
-            'margin': float(margin),
-            'quantity': quantity
-        })
-
-    # ---------------------
-    # TOP PRODUCTS with PROPER profit margin
-    # ---------------------
-    top_products = []
-    
-    # Get top selling products
-    top_sales = sales_items.values(
-        'product__id', 'product__name', 'product__sku'
-    ).annotate(
-        revenue=Sum(REVENUE_EXPR),
-        quantity=Sum('base_quantity'),
-        avg_price=Avg('sale_price')
-    ).order_by('-revenue')[:10]
-    
-    for product_data in top_sales:
-        product_id = product_data['product__id']
-        revenue = product_data['revenue'] or Decimal('0')
-        quantity = product_data['quantity'] or 0
-        avg_price = product_data['avg_price'] or Decimal('0')
-        
-        # Calculate COGS for this product
-        product_cogs = Decimal('0')
-        
-        if revenue > 0:
-            if product_id in product_cogs_map:
-                # Use calculated COGS from our map
-                product_cogs = Decimal(str(product_cogs_map[product_id]['cogs']))
-            else:
-                # Calculate using average cost
-                avg_cost_result = PurchaseOrderItem.objects.filter(
-                    product_id=product_id
-                )
-                avg_cost = purchase_cost_per_base_unit(avg_cost_result)
-                product_cogs = avg_cost * quantity
-        
-        # If still no COGS, use estimated
-        if product_cogs == 0 and revenue > 0:
-            product_cogs = revenue * Decimal('0.60')
-        
-        estimated_profit = revenue - product_cogs
-        profit_margin = (estimated_profit / revenue * 100) if revenue else Decimal('0')
-        
-        top_products.append({
-            'product__id': product_id,
-            'product__name': product_data['product__name'],
-            'product__sku': product_data['product__sku'],
-            'total_revenue': float(revenue),
-            'total_quantity': quantity,
-            'avg_price': float(avg_price),
-            'estimated_cogs': float(product_cogs),
-            'estimated_profit': float(estimated_profit),
-            'profit_margin': float(profit_margin)
-        })
-
-    # ---------------------
-    # NET PROFIT CALCULATION
-    # For now, use gross profit as net profit (before operating expenses)
-    # ---------------------
-    net_profit = gross_profit
-    net_profit_margin = gross_margin
+    # Revenue, cost of goods, expenses and net profit (app/services/profit.py).
+    # Products with no purchase cost are reported as uncosted_revenue rather
+    # than given an estimated cost.
+    pnl = profit_and_loss(start_date, end_date, store_id or None)
 
     # ---------------------
     # ACCOUNTS RECEIVABLE
@@ -6475,19 +6195,8 @@ def financial_details(request):
     # PREPARE CONTEXT
     # ---------------------
     context = {
-        'total_revenue': total_revenue,
-        'total_cogs': total_cogs,
-        'gross_profit': gross_profit,
-        'gross_margin': gross_margin,
-        'net_profit': net_profit,
-        'net_profit_margin': net_profit_margin,
-        'cogs_ratio': cogs_ratio,
-        
-        # Data for tables and charts
-        'monthly_trends': monthly_trends_dict,
-        'category_performance': category_performance,
-        'top_products': top_products,
-        
+        **pnl,
+
         # Accounts receivable data
         'accounts_receivable': accounts_receivable,
         
@@ -6501,10 +6210,10 @@ def financial_details(request):
         
         # COGS details for the template
         'cogs_details': {
-            'cogs_ratio': float(cogs_ratio),
-            'total_cogs': float(total_cogs),
-            'gross_margin': float(gross_margin)
-        }
+            'cogs_ratio': float(pnl['cogs_ratio']),
+            'total_cogs': float(pnl['total_cogs']),
+            'gross_margin': float(pnl['gross_margin'])
+        },
     }
     
     return render(request, 'reports/financial_details.html', context)
@@ -6514,13 +6223,14 @@ def calculate_accounts_receivable(store_filter):
     # Get sales with balance > 0 (using balance field from your Sales model)
     ar_sales = Sales.objects.filter(
         balance__gt=0,
+        is_cancelled=False,
         **store_filter
     ).select_related('customer', 'store').order_by('sale_date')
     
     total_ar = ar_sales.aggregate(total=Sum('balance'))['total'] or Decimal('0')
     
     # Categorize by aging
-    today = timezone.now().date()
+    today = timezone.localdate()
     aging_buckets = {
         'current': {'amount': Decimal('0'), 'count': 0},
         '1_30': {'amount': Decimal('0'), 'count': 0},
@@ -6566,7 +6276,7 @@ def calculate_accounts_receivable(store_filter):
 
 @login_required
 def export_financial_report(request, format):
-    end_date = timezone.now().date()
+    end_date = timezone.localdate()
     start_date = end_date - timedelta(days=90)
 
     sales_items = SalesItem.objects.filter(
@@ -6685,7 +6395,7 @@ def productmaster_details(request):
     no_barcode_count = total_products - barcode_count
     
     # 9. Creation statistics
-    today = timezone.now().date()
+    today = timezone.localdate()
     month_start = today.replace(day=1)
     week_start = today - timedelta(days=today.weekday())
     
@@ -6848,7 +6558,7 @@ def get_product_statistics(request):
     """API endpoint for product statistics"""
     from django.http import JsonResponse
     
-    today = timezone.now().date()
+    today = timezone.localdate()
     month_start = today.replace(day=1)
     
     stats = {
@@ -6879,7 +6589,7 @@ def export_productmaster_pdf(request):
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         
         # Get current date
-        today = timezone.now().date()
+        today = timezone.localdate()
         
         # Create PDF
         doc = SimpleDocTemplate(response, pagesize=letter, 
@@ -7632,7 +7342,7 @@ def reorder_details(request):
     stores = StoreLocation.objects.filter(is_active=True)
     
     # Get current date for calculations
-    today = timezone.now().date()
+    today = timezone.localdate()
     
     # 1. BELOW REORDER LEVEL ITEMS
     below_reorder_items = []
@@ -7877,7 +7587,7 @@ def export_reorder_pdf(request):
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         
         # Get current date
-        today = timezone.now().date()
+        today = timezone.localdate()
         
         # Create PDF
         doc = SimpleDocTemplate(response, pagesize=letter, 
@@ -8507,7 +8217,7 @@ def stocklocation_details(request):
     Stock Location Performance Dashboard view.
     Matches: reports/stocklocation_details.html
     """
-    today = timezone.now().date()
+    today = timezone.localdate()
 
     # ── Filters ──────────────────────────────────────────────────────────────
     branch_id        = request.GET.get('branch', '')
@@ -8823,7 +8533,7 @@ def export_stocklocation_pdf(request):
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         
         # Get current date
-        today = timezone.now().date()
+        today = timezone.localdate()
         
         # Create PDF
         doc = SimpleDocTemplate(response, pagesize=letter, 

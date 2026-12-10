@@ -1,0 +1,95 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">Journal</h4>
+            <h6>{{ page.paginator.count }} entr{{ page.paginator.count|pluralize:"y,ies" }}. Most are posted automatically from sales, payments, purchases, expenses and bank records.</h6>
+        </div>
+    </div>
+    <div class="page-btn d-flex gap-2">
+        <a href="{% url 'trial_balance' %}" class="btn btn-outline-primary">Trial Balance</a>
+        <a href="{% url 'journal_entry_new' %}" class="btn btn-primary"><i class="ti ti-circle-plus me-1"></i>Manual Entry</a>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <form method="get" class="row g-2 align-items-end">
+            <div class="col-sm-6 col-md-2"><label for="j-start" class="form-label">From</label>
+                <input type="date" id="j-start" name="start" value="{{ filters.start }}" class="form-control"></div>
+            <div class="col-sm-6 col-md-2"><label for="j-end" class="form-label">To</label>
+                <input type="date" id="j-end" name="end" value="{{ filters.end }}" class="form-control"></div>
+            <div class="col-sm-6 col-md-3"><label for="j-source" class="form-label">Type</label>
+                <select id="j-source" name="source" class="form-select">
+                    <option value="">Everything</option>
+                    {% for v, l in sources %}<option value="{{ v }}" {% if filters.source == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
+                </select></div>
+            <div class="col-sm-6 col-md-3"><label for="j-q" class="form-label">Reference or details</label>
+                <input type="search" id="j-q" name="q" value="{{ filters.q }}" class="form-control"></div>
+            <div class="col-md-2 d-flex gap-2">
+                <button type="submit" class="btn btn-primary">Filter</button>
+                <a href="{% url 'journal' %}" class="btn btn-outline-secondary">Clear</a>
+            </div>
+        </form>
+    </div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table mb-0">
+                <thead class="thead-light">
+                    <tr><th style="width:110px">Date</th><th>Entry</th><th>Account</th><th class="text-end">Debit</th><th class="text-end">Credit</th></tr>
+                </thead>
+                {% for e in page %}
+                <tbody class="border-top border-2">
+                    {% for l in e.lines.all %}
+                    <tr>
+                        {% if forloop.first %}
+                        <td rowspan="{{ e.lines.all|length }}">{{ e.date|date:'Y-m-d' }}</td>
+                        <td rowspan="{{ e.lines.all|length }}" style="max-width:320px">
+                            <div class="fw-semibold">{{ e.reference|default:'-' }}</div>
+                            <div class="fs-13">{{ e.description }}</div>
+                            <div class="fs-12 text-muted">
+                                {% if e.link.1 %}<a href="{{ e.link.1 }}">{{ e.link.0 }}</a>{% else %}{{ e.link.0 }}{% endif %}
+                                {% if e.store %} &middot; {{ e.store.name }}{% endif %}{% if e.user %} &middot; {{ e.user }}{% endif %}
+                            </div>
+                            {% if e.is_manual %}
+                            <div class="mt-1 d-flex gap-2">
+                                <a href="{% url 'journal_entry_edit' e.pk %}" class="fs-12">Edit</a>
+                                <form method="post" action="{% url 'journal_entry_delete' e.pk %}" class="d-inline"
+                                      onsubmit="return confirm('Delete this manual entry?')">{% csrf_token %}
+                                    <button type="submit" class="btn btn-link p-0 fs-12 text-danger">Delete</button>
+                                </form>
+                            </div>
+                            {% endif %}
+                        </td>
+                        {% endif %}
+                        <td class="{% if l.credit %}ps-4{% endif %}">
+                            <a href="{% url 'account_ledger' l.account_id %}">{{ l.account.code }} {{ l.account.name }}</a>
+                            {% if l.customer %}<span class="fs-12 text-muted">({{ l.customer.name }})</span>{% endif %}
+                            {% if l.supplier %}<span class="fs-12 text-muted">({{ l.supplier.name }})</span>{% endif %}
+                            {% if l.memo and l.memo != e.description %}<div class="fs-12 text-muted">{{ l.memo }}</div>{% endif %}
+                        </td>
+                        <td class="text-end">{% if l.debit %}{{ l.debit|floatformat:0|intcomma }}{% endif %}</td>
+                        <td class="text-end">{% if l.credit %}{{ l.credit|floatformat:0|intcomma }}{% endif %}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                {% empty %}
+                <tbody><tr><td colspan="5" class="text-center text-muted py-4">No journal entries{% if filters.start or filters.end or filters.source or filters.q %} match these filters{% else %} yet. Run <code>python manage.py rebuild_journal</code> to post the existing records{% endif %}.</td></tr></tbody>
+                {% endfor %}
+            </table>
+        </div>
+    </div>
+    {% if page.has_other_pages %}
+    <div class="card-footer d-flex justify-content-between align-items-center">
+        <span class="fs-13 text-muted">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+        <div class="d-flex gap-2">
+            {% if page.has_previous %}<a class="btn btn-sm btn-outline-secondary" href="?{{ query }}&page={{ page.previous_page_number }}">Previous</a>{% endif %}
+            {% if page.has_next %}<a class="btn btn-sm btn-outline-secondary" href="?{{ query }}&page={{ page.next_page_number }}">Next</a>{% endif %}
+        </div>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

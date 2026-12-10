@@ -10,6 +10,11 @@ class Customer(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     balance = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
+    # The most this customer may owe (app/services/receivables.check_credit).
+    # Empty = no limit; 0 = no credit at all (pays in full).
+    credit_limit = models.PositiveBigIntegerField(
+        null=True, blank=True, verbose_name='Credit limit (UGX)',
+        help_text='The most this customer may owe. Leave empty for no limit; 0 means they must pay in full.')
 
     class Meta:
         ordering = ['-created_at']

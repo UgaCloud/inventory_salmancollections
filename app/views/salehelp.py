@@ -102,7 +102,7 @@ def return_stock_to_batches(product, store, quantity_returned, sale):
             if remaining_to_add <= 0:
                 break
             
-            if batch.expiry_date and batch.expiry_date < timezone.now().date():
+            if batch.expiry_date and batch.expiry_date < timezone.localdate():
                 continue  # Skip expired batches
             
             # Add to this batch
@@ -135,7 +135,7 @@ def return_stock_to_batches(product, store, quantity_returned, sale):
                 quantity=remaining_to_add,
                 remaining_quantity=remaining_to_add,
                 unit_cost=unit_cost,
-                received_date=timezone.now().date(),
+                received_date=timezone.localdate(),
                 expiry_date=None,  # No expiry for returned stock
                 # Note: Remove the 'note' parameter as it doesn't exist in your model
             )

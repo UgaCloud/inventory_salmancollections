@@ -16,7 +16,8 @@ for the day (see app/services/cash_flows.py for how each entry is made):
 A later customer payment that isn't allocated to any sale can't be placed in a
 store; it is reported as "unassigned" and left out.
 
-opening  = closing of the store's latest earlier summary (0 if none)
+opening  = closing of the store's latest earlier summary (the store's till
+           opening float if there is none)
 expected = opening + cash in - cash out
 closing  = counted cash when an admin counted it, else expected
 """
@@ -72,7 +73,7 @@ class DayCash:
 def opening_balance(store, day):
     from app.models.finance import DailyCashSummary
     prev = DailyCashSummary.objects.filter(store=store, date__lt=day).order_by('-date').first()
-    return Decimal(prev.closing_balance) if prev else Decimal(0)
+    return Decimal(prev.closing_balance) if prev else Decimal(store.opening_float or 0)
 
 
 def _cash_entries():

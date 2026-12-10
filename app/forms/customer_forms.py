@@ -5,7 +5,8 @@ from app.models.customers import Customer, Payment
 class CustomerForm(ModelForm):
     class Meta:
         model = Customer
-        fields = "__all__"
+        # Not balance: it is the ledger total, kept by the system
+        fields = ('name', 'email', 'phone', 'address', 'company', 'credit_limit', 'is_active')
 
 
 # Lightweight form for quick AJAX creation (only name)

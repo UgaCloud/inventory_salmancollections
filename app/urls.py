@@ -20,10 +20,15 @@ from .views.human_resource_views import *
 from app.views.product_autocomplete import product_autocomplete
 from app.views.expense_views import *
 from app.views.finance_views import *
+from app.views import accounting_views
+from app.views.returns_views import sales_return_list_view, sales_return_create_view, sales_return_delete_view
+from app.views.receivables_views import receivables_view, customer_statement_view
+from app.views.payables_views import (supplier_payment_list_view, delete_supplier_payment_view,
+                                     supplier_statement_view, payables_view)
 from app.views.product_views import bulk_add_categories_view, download_category_template_view
 from app.views import compatibility_views as compat_views
+from .views.reports import sales_report_views, inventory_reports, profit_export
 from app.views import blend_views
-from .views.reports import sales_report_views, inventory_reports
 from app.views import stock_adjustments
 from .views.roles_views import *
 from .views.user_views import *
@@ -166,6 +171,9 @@ urlpatterns = [
     path('product-autocomplete/', product_autocomplete, name='product_autocomplete'),
     path('product_autocomplete/', product_autocomplete, name='product_autocomplete'),
     path('sales/<int:pk>/cancel/', cancel_sale_view, name='cancel_sale'),
+    path('sales/returns/', sales_return_list_view, name='sales_return_list'),
+    path('sales/<int:sale_id>/return/', sales_return_create_view, name='sales_return_create'),
+    path('sales/returns/<int:pk>/delete/', sales_return_delete_view, name='sales_return_delete'),
     path('sales/blends/', blend_views.blend_recipe_list_view, name='blend_recipe_list'),
     path('sales/blends/add/', blend_views.blend_recipe_save_view, name='blend_recipe_add'),
     path('sales/blends/<int:recipe_id>/edit/', blend_views.blend_recipe_save_view, name='blend_recipe_edit'),
@@ -196,6 +204,7 @@ urlpatterns = [
     # Expense URLs
     path('expenses/', expense_list_view, name='expense_list'),
     path('expenses/add/', add_expense_view, name='add_expense_page'),
+    path('expenses/report/', expense_report_view, name='expense_report'),
     path('expenses/<int:pk>/', expense_detail_view, name='expense_detail_page'),
     path('expenses/<int:pk>/edit/', expense_update_view, name='edit_expense_page'),
     path('expenses/<int:pk>/delete/', delete_expense_view, name='delete_expense_page'),
@@ -216,6 +225,10 @@ urlpatterns = [
     path('banktransactions/add/', add_banktransaction_view, name='add_banktransaction_page'),
     path('banktransactions/<int:pk>/edit/', update_banktransaction_view, name='edit_banktransaction_page'),
     path('banktransactions/<int:pk>/delete/', delete_banktransaction_view, name='delete_banktransaction_page'),
+    path('banktransactions/transfer/', bank_transfer_view, name='bank_transfer'),
+    path('bankaccounts/<int:pk>/statement/', bank_statement_view, name='bank_statement'),
+    path('bankaccounts/<int:pk>/reconcile/', bank_reconcile_view, name='bank_reconcile'),
+    path('bankaccounts/reconciliations/<int:pk>/undo/', bank_reconcile_undo_view, name='bank_reconcile_undo'),
 
     # Customer URLs
     path('customers/', customer_list_view, name='customer_list'),
@@ -225,6 +238,9 @@ urlpatterns = [
     path('customers/<int:pk>/edit/', customer_update_view, name='customer_update'),
     path('customers/<int:pk>/delete/', customer_delete_view, name='customer_delete'),
     path('customers/<int:pk>/add-payment/', record_customer_payment_view, name='customer_add_payment'),
+    path('customers/payments/', customer_payment_list_view, name='customer_payment_list'),
+    path('customers/receivables/', receivables_view, name='receivables'),
+    path('customers/<int:pk>/statement/', customer_statement_view, name='customer_statement'),
     path('customers/ledgers/', customer_ledger_list_view, name='customer_ledger_list'),
     path('customers/ledgers/<int:ledger_id>/', customer_ledger_detail_view, name='customer_ledger_detail'),
 
@@ -234,6 +250,24 @@ urlpatterns = [
     # Manual close day (DailyCashSummary) URL
     path('finance/close_day/', close_day_view, name='close_day'),
     path('finance/daily-cash/', daily_cash_list_view, name='daily_cash_list'),
+    path('finance/supplier-payments/', supplier_payment_list_view, name='supplier_payment_list'),
+    path('finance/supplier-payments/<int:pk>/delete/', delete_supplier_payment_view, name='delete_supplier_payment'),
+    path('finance/payables/', payables_view, name='payables'),
+    path('finance/accounts/', accounting_views.chart_of_accounts_view, name='chart_of_accounts'),
+    path('finance/accounts/<int:pk>/', accounting_views.account_ledger_view, name='account_ledger'),
+    path('finance/accounts/<int:pk>/delete/', accounting_views.delete_account_view, name='delete_account'),
+    path('finance/journal/', accounting_views.journal_view, name='journal'),
+    path('finance/journal/new/', accounting_views.journal_entry_form_view, name='journal_entry_new'),
+    path('finance/journal/<int:pk>/edit/', accounting_views.journal_entry_form_view, name='journal_entry_edit'),
+    path('finance/journal/<int:pk>/delete/', accounting_views.delete_journal_entry_view, name='journal_entry_delete'),
+    path('finance/trial-balance/', accounting_views.trial_balance_view, name='trial_balance'),
+    path('finance/balance-sheet/', accounting_views.balance_sheet_view, name='balance_sheet'),
+    path('finance/cash-flow-statement/', accounting_views.cash_flow_statement_view, name='cash_flow_statement'),
+    path('finance/vat-return/', accounting_views.vat_return_view, name='vat_return'),
+    path('finance/closing-date/', accounting_views.books_lock_view, name='books_lock'),
+    path('finance/audit-trail/', accounting_views.audit_log_view, name='audit_log'),
+    path('finance/profit-and-loss/', accounting_views.income_statement_view, name='income_statement'),
+    path('suppliers/<int:supplier_id>/statement/', supplier_statement_view, name='supplier_statement'),
     path('products/categories/bulk-add/', bulk_add_categories_view, name='bulk_add_categories'),
     path('products/categories/bulk-template/', download_category_template_view, name='download_category_template'),
     path('products/compatibility/', compat_views.compatibility_list_view, name='compatibility_list'),
@@ -293,6 +327,7 @@ urlpatterns = [
     path('transfer-details/', inventory_reports.transfer_details, name='transfer_details'),
     path('stock-adjustment-details/', inventory_reports.stockadj_details, name='stock_adjustment_details'),
     path('finance/reports/', inventory_reports.financial_details, name='financial_details'),
+    path('finance/reports/export/<str:format>/', profit_export.export_profit_report, name='export_profit_report'),
     path('productmaster-details/', inventory_reports.productmaster_details, name='productmaster_details'),
     path('stocklocation-details/', inventory_reports.stocklocation_details, name='stocklocation_details'),
     path('reorder-details/', inventory_reports.reorder_details, name='reorder_details'), 
