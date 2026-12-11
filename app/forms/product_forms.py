@@ -1,4 +1,5 @@
-from django.forms import forms, ModelForm, HiddenInput, Select, Textarea
+from django import forms
+from django.forms import ModelForm, HiddenInput, Select, Textarea
 from app.models.products import Product, Category, UnitOfMeasure, ProductUnitPrice, Inventory, StoreLocation
 
 class UnitOfMeasureForm(ModelForm):
@@ -82,3 +83,48 @@ class StoreLocationForm(ModelForm):
     class Meta:
         model = StoreLocation
         fields = ("__all__")
+
+
+class ProductPricingForm(forms.Form):
+    """
+    Prices entered with a new product on the Add Product form, so it can be
+    sold and bought straight away: the base unit with its Retail (and
+    optional Wholesale) price, and optionally one bigger unit (box, carton,
+    500 ml bottle) with how many base units it holds and its prices.
+    """
+    base_unit = forms.ModelChoiceField(
+        queryset=UnitOfMeasure.objects.order_by('name'), label='Base unit',
+        help_text='The smallest unit stock is counted in, e.g. Piece or ml.')
+    retail_price = forms.IntegerField(min_value=0, label='Retail price', help_text='Per base unit.')
+    wholesale_price = forms.IntegerField(min_value=0, required=False, label='Wholesale price',
+                                         help_text='Optional.')
+    bulk_unit = forms.ModelChoiceField(queryset=UnitOfMeasure.objects.order_by('name'), required=False,
+                                       label='Bigger unit', help_text='Optional, e.g. Carton or Bottle 500 ml.')
+    bulk_factor = forms.IntegerField(min_value=2, required=False, label='Holds',
+                                     help_text='Base units in one bigger unit, e.g. 24.')
+    bulk_retail_price = forms.IntegerField(min_value=0, required=False, label='Retail price')
+    bulk_wholesale_price = forms.IntegerField(min_value=0, required=False, label='Wholesale price')
+
+    BULK = ('bulk_unit', 'bulk_factor', 'bulk_retail_price', 'bulk_wholesale_price')
+
+    def clean(self):
+        cleaned = super().clean()
+        if any(cleaned.get(name) not in (None, '') for name in self.BULK):
+            for name, message in (('bulk_unit', 'Choose the bigger unit.'),
+                                  ('bulk_factor', 'Enter how many base units it holds (2 or more).'),
+                                  ('bulk_retail_price', 'Enter its Retail price.')):
+                if cleaned.get(name) in (None, '') and name not in self.errors:
+                    self.add_error(name, message)
+            if cleaned.get('bulk_unit') and cleaned.get('bulk_unit') == cleaned.get('base_unit'):
+                self.add_error('bulk_unit', 'Choose a different unit from the base unit.')
+        return cleaned
+
+    def save(self, product):
+        """Create the product's price rows (inside the caller's transaction)."""
+        from app.services.pricing import set_unit_prices
+        data = self.cleaned_data
+        set_unit_prices(product, data['base_unit'], data['retail_price'], data.get('wholesale_price'),
+                        conversion_factor=1)
+        if data.get('bulk_unit'):
+            set_unit_prices(product, data['bulk_unit'], data['bulk_retail_price'],
+                            data.get('bulk_wholesale_price'), conversion_factor=data['bulk_factor'])

@@ -4005,3 +4005,94 @@ class QuickBlendTests(TestCase):
         from app.services import display
         self.assertEqual(overview.context['display_value'], display.level(self.store)[1])
         self.assertContains(overview, 'of perfume in blend displays')
+
+
+class PriceSetupTests(TestCase):
+    """Prices with a new product (Add Product) and the Price List page (app/services/pricing.py)."""
+
+    def setUp(self):
+        self.user = User.objects.create_superuser('prices', 'p@example.com', 'pw')
+        self.client.force_login(self.user)
+        self.piece = UnitOfMeasure.objects.create(name='Piece', abbreviation='pc')
+        self.carton = UnitOfMeasure.objects.create(name='Carton', abbreviation='ctn')
+
+    def add(self, **prices):
+        data = {'name': 'Soap', 'sku': '', 'brand': '', 'barcode': '', 'description': '', 'is_active': 'on'}
+        data.update({f'price-{k}': v for k, v in prices.items()})
+        return self.client.post(reverse('add_products_page'), data)
+
+    def prices(self, product):
+        return sorted((p.unit.name, int(p.conversion_factor), p.price_level, int(p.price))
+                      for p in product.unit_prices.select_related('unit'))
+
+    def test_new_product_is_saved_with_its_prices(self):
+        r = self.add(base_unit=self.piece.pk, retail_price=4500, wholesale_price=4100,
+                     bulk_unit=self.carton.pk, bulk_factor=24, bulk_retail_price=105000, bulk_wholesale_price=98000)
+        self.assertEqual(r.status_code, 302)
+        product = Product.objects.get(name='Soap')
+        self.assertEqual(self.prices(product), [
+            ('Carton', 24, 'RETAIL', 105000), ('Carton', 24, 'WHOLESALE', 98000),
+            ('Piece', 1, 'RETAIL', 4500), ('Piece', 1, 'WHOLESALE', 4100)])
+        self.assertEqual(product.get_base_unit(), self.piece)
+
+    def test_base_unit_and_retail_price_are_required_and_nothing_is_half_saved(self):
+        for prices in ({}, {'base_unit': self.piece.pk},
+                       {'base_unit': self.piece.pk, 'retail_price': 4500, 'bulk_unit': self.carton.pk},
+                       {'base_unit': self.piece.pk, 'retail_price': 4500, 'bulk_unit': self.piece.pk,
+                        'bulk_factor': 24, 'bulk_retail_price': 1000}):
+            r = self.add(**prices)
+            self.assertEqual(r.status_code, 200, prices)
+            self.assertTrue(r.context['reopen_add'])
+        self.assertFalse(Product.objects.exists())
+        self.assertContains(self.client.get(reverse('products_page')), 'Base unit')
+
+    def save(self, **payload):
+        return self.client.post(reverse('price_list_save'), json.dumps(payload), content_type='application/json')
+
+    def test_price_list_edits_adds_and_removes_prices(self):
+        p = Product.objects.create(name='Rice')
+        r = self.save(product=p.pk, unit=self.piece.pk, retail='5,000', wholesale='')     # first unit = base
+        self.assertEqual(r.json()['factor'], 1)
+        self.save(product=p.pk, unit=self.piece.pk, retail='5200', wholesale='4800')        # change + add wholesale
+        r = self.save(product=p.pk, unit=self.carton.pk, retail='120000', wholesale='', conversion_factor='25')
+        self.assertTrue(r.json()['ok'])
+        self.save(product=p.pk, unit=self.piece.pk, retail='5200', wholesale='')            # wholesale removed
+        self.assertEqual(self.prices(p), [('Carton', 25, 'RETAIL', 120000), ('Piece', 1, 'RETAIL', 5200)])
+
+    def test_price_list_refuses_bad_prices(self):
+        p = Product.objects.create(name='Rice')
+        self.save(product=p.pk, unit=self.piece.pk, retail='5000')
+        for payload in ({'unit': self.piece.pk, 'retail': ''},                       # retail required
+                        {'unit': self.piece.pk, 'retail': '50.5'},                   # whole numbers
+                        {'unit': self.piece.pk, 'retail': '-5'},
+                        {'unit': self.carton.pk, 'retail': '1000'},                  # new unit: how many?
+                        {'unit': self.carton.pk, 'retail': '1000', 'conversion_factor': '1'}):  # 2nd base unit
+            r = self.save(product=p.pk, **payload)
+            self.assertEqual(r.status_code, 400, payload)
+            self.assertFalse(r.json()['ok'])
+        self.assertEqual(self.prices(p), [('Piece', 1, 'RETAIL', 5000)])
+
+    def test_price_list_page_filters_and_export_imports_back(self):
+        from app.services.unit_price_import import import_unit_prices
+        rice = Product.objects.create(name='Rice', sku='RICE-1')
+        Product.objects.create(name='Beans', sku='BEAN-1')                               # no price
+        self.save(product=rice.pk, unit=self.piece.pk, retail='5000')
+        page = self.client.get(reverse('price_list'))
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(page.context['no_price_count'], 1)
+        self.assertEqual([e.product.name for e in self.client.get(reverse('price_list'), {'show': 'missing'}).context['entries']], ['Beans'])
+        self.assertEqual([e.product.name for e in self.client.get(reverse('price_list'), {'show': 'no_wholesale'}).context['entries']], ['Rice'])
+        self.assertEqual([e.product.name for e in self.client.get(reverse('price_list'), {'q': 'rice'}).context['entries']], ['Rice'])
+        csv_text = self.client.get(reverse('price_list_export')).content.decode()
+        self.assertIn('RICE-1,Rice,Piece,1,5000,Retail', csv_text)
+        result = import_unit_prices(csv_text.replace(',5000,', ',5500,').encode())          # edit in Excel, import back
+        self.assertTrue(result.ok, result.errors)
+        self.assertEqual(self.prices(rice), [('Piece', 1, 'RETAIL', 5500)])
+
+    def test_import_from_the_price_list_comes_back_to_it(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        rice = Product.objects.create(name='Rice', sku='RICE-1')
+        upload = SimpleUploadedFile('p.csv', b'product_sku,unit,conversion_factor,price,price_level\nRICE-1,Piece,1,5000,Retail\n')
+        r = self.client.post(reverse('bulk_add_product_unit_prices'), {'csv_file': upload, 'next': 'price_list'})
+        self.assertRedirects(r, reverse('price_list'), fetch_redirect_response=False)
+        self.assertEqual(self.prices(rice), [('Piece', 1, 'RETAIL', 5000)])

@@ -399,6 +399,7 @@
                             {% csrf_token %}
                             <div class="modal-body product-modal-body">
                                 {% include 'products/_product_form_fields.html' with f=form %}
+                                {% include 'products/_product_pricing_fields.html' with p=pricing_form %}
                             </div>
                             <div class="modal-footer">
                                 <button type="button" class="btn me-2 btn-secondary fs-13 fw-medium p-2 px-3 shadow-none" data-bs-dismiss="modal">Cancel</button>
@@ -1418,4 +1419,11 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 }
 </style>
+{% if reopen_add %}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('add-product')).show();
+});
+</script>
+{% endif %}
 {% endblock %}

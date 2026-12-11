@@ -24,10 +24,11 @@ from app.models.transactions import StockTransferItem
 from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
 from django.views.decorators.csrf import csrf_exempt
 import json
+from django.db import transaction
 
 
 
-def products_page_context(request, form):
+def products_page_context(request, form, pricing_form=None):
     """
     Context for products/products.html. The table is built client-side from
     products_json, so everything is computed in a few queries: stock totals
@@ -109,8 +110,13 @@ def products_page_context(request, form):
             'fits_list': [[v.type.name, v.name] for v in product.fits],   # Fits column
         })
 
+    pricing_form = pricing_form or ProductPricingForm(prefix='price')
     return {
         'form': form,
+        # The new product's prices, entered with it (app/services/pricing.py)
+        'pricing_form': pricing_form,
+        # Reopen the Add Product modal when the last attempt had errors
+        'reopen_add': bool(form.errors or pricing_form.errors),
         # One shared edit modal, filled in by JavaScript from products_json.
         # auto_id keeps its field ids apart from the add form's.
         'edit_form': ProductForm(auto_id='edit_%s'),
@@ -132,19 +138,29 @@ def manage_product_view(request):
 
 @login_required
 def add_product_view(request):
+    """Add a product with its prices, so it can be sold and bought straight away."""
+    pricing_form = None
     if request.method == 'POST':
         form = ProductForm(request.POST)
-        if form.is_valid():
-            form.save()
-            messages.success(request, 'Product added successfully!')
-            return redirect('products_page')
-        else:
-            messages.error(request, 'Please correct the errors below.')
+        pricing_form = ProductPricingForm(request.POST, prefix='price')
+        form_ok, prices_ok = form.is_valid(), pricing_form.is_valid()
+        if form_ok and prices_ok:
+            from django.core.exceptions import ValidationError
+            try:
+                with transaction.atomic():
+                    product = form.save()
+                    pricing_form.save(product)
+            except ValidationError as e:
+                pricing_form.add_error(None, ' '.join(e.messages))
+            else:
+                messages.success(request, f'Product "{product.name}" added with its prices.')
+                return redirect('products_page')
+        messages.error(request, 'Please correct the errors below.')
     else:
         form = ProductForm()
 
     # If there are errors, return to the products page with the form
-    return render(request, 'products/products.html', products_page_context(request, form))
+    return render(request, 'products/products.html', products_page_context(request, form, pricing_form))
 
 @login_required
 def edit_product_view(request, product_id):
@@ -627,7 +643,10 @@ def bulk_add_product_unit_prices_view(request):
     from app.services.unit_price_import import import_unit_prices
 
     product = Product.objects.filter(pk=request.POST.get('product') or None).first()
-    back = _product_tab_redirect(product.pk, 'prices') if product else redirect(manage_product_view)
+    if request.POST.get('next') == 'price_list':
+        back = redirect('price_list')
+    else:
+        back = _product_tab_redirect(product.pk, 'prices') if product else redirect(manage_product_view)
     upload = request.FILES.get('csv_file')
     if not upload:
         messages.error(request, 'Choose a CSV file to upload.')

@@ -742,6 +742,8 @@
 
     <!-- Select2 JS -->
     <script src="{% static 'assets/plugins/select2/js/select2.min.js' %}"></script>
+    <!-- Searchable product, category and unit dropdowns on every page -->
+    <script src="{% static 'assets/js/searchable-selects.js' %}"></script>
    
     <!-- Custom Select JS - FIXED PATH -->
     <!-- <script src="{% static 'assets/plugins/select2/js/custom-select.js' %}"></script> -->
@@ -790,7 +792,12 @@
 
         // Initialize select2 with proper error handling
         if (typeof jQuery.fn.select2 !== 'undefined') {
-            $('.select2').select2();
+            // In a modal the search list must open inside it, or the modal keeps
+            // the focus and the search box can't be typed in
+            $('.select2').each(function () {
+                var modal = $(this).closest('.modal');
+                $(this).select2(modal.length ? { dropdownParent: modal } : {});
+            });
         } else {
             console.warn('Select2 is not loaded');
         }

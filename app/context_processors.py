@@ -79,6 +79,7 @@ def app_menu(request):
                 {'label': 'Category', 'url_name': 'add_category_page'},
                 {'label': 'Units', 'url_name': 'unit_of_measure_page'},
                 {'label': 'Products', 'url_name': 'products_page'},
+                {'label': 'Price List', 'url_name': 'price_list'},
                 {'label': 'Compatibility', 'url_name': 'compatibility_list'},
             ],
         },

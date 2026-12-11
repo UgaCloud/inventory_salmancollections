@@ -1,0 +1,20 @@
+{% load crispy_forms_tags %}
+{# Prices entered with a new product (ProductPricingForm, app/services/pricing.py) #}
+<hr class="my-3">
+<h6 class="fw-bold mb-1">Prices</h6>
+<p class="text-muted fs-12 mb-2">So the product can be sold and bought straight away. More units and prices can be added later on its page or in the Price List.</p>
+{{ p.non_field_errors }}
+<div class="row">
+    <div class="col-md-4">{{ p.base_unit|as_crispy_field }}</div>
+    <div class="col-md-4">{{ p.retail_price|as_crispy_field }}</div>
+    <div class="col-md-4">{{ p.wholesale_price|as_crispy_field }}</div>
+</div>
+<details class="mb-2" {% if p.bulk_unit.value or p.bulk_factor.value or p.bulk_unit.errors or p.bulk_factor.errors or p.bulk_retail_price.errors %}open{% endif %}>
+    <summary class="fs-13 text-primary" style="cursor: pointer;">Also sold or bought in a bigger unit (box, carton, bottle)?</summary>
+    <div class="row mt-2">
+        <div class="col-md-3">{{ p.bulk_unit|as_crispy_field }}</div>
+        <div class="col-md-3">{{ p.bulk_factor|as_crispy_field }}</div>
+        <div class="col-md-3">{{ p.bulk_retail_price|as_crispy_field }}</div>
+        <div class="col-md-3">{{ p.bulk_wholesale_price|as_crispy_field }}</div>
+    </div>
+</details>
