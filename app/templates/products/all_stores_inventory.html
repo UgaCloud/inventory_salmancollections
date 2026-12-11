@@ -111,6 +111,10 @@
                 <h3 class="mb-1">UGX {{ totals.total_value|intcomma }}</h3>
                 <p class="mb-0">Total Inventory Value</p>
                 <small>Based on batch costs</small>
+                {% if display_value %}
+                <small class="d-block">+ UGX {{ display_value|floatformat:0|intcomma }} of perfume in blend displays
+                  (<a href="{% url 'display_pours' %}" class="text-white text-decoration-underline">see</a>)</small>
+                {% endif %}
               </div>
             </div>
           </div>

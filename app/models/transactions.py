@@ -390,6 +390,10 @@ class SalesItem(models.Model):
     # VAT included in this line's amount (0 when the sale has no VAT rate or
     # the product is exempt); kept as it was when the line was saved
     vat_amount = models.BigIntegerField(default=0, editable=False)
+    # A quick blend (app/services/blends.py): what it took from the store's
+    # display (app/services/display.py) and the cost of that, fixed when sold
+    display_quantity = models.PositiveIntegerField(default=0, editable=False)
+    display_cost = models.BigIntegerField(null=True, blank=True, editable=False)
 
     class Meta:
         # (order, product, unit) used to be unique; a sale can now hold the

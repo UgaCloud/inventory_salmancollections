@@ -5,7 +5,9 @@ Profit and loss for a period, optionally for one store.
                    less the VAT in them (app/services/vat.py)
     cost of goods  base units sold x the product's average purchase cost per
                    base unit (purchase lines up to the period end, weighted
-                   by quantity, as reports.purchase_cost_per_base_unit)
+                   by quantity, as reports.purchase_cost_per_base_unit),
+                   plus, for quick blends, the cost of what they took from
+                   the display (app/services/display.py)
     gross profit   revenue - cost of goods
     expenses       Expense rows dated in the period
     net profit     gross profit - expenses
@@ -18,7 +20,7 @@ from collections import defaultdict
 from datetime import timedelta
 from decimal import Decimal
 
-from django.db.models import DecimalField, ExpressionWrapper, F, Sum
+from django.db.models import Count, DecimalField, ExpressionWrapper, F, Q, Sum
 from django.db.models.functions import TruncMonth
 
 from app.models.expense import Expense
@@ -74,7 +76,10 @@ def profit_and_loss(start_date, end_date, store_id=None):
                  .values('product_id', 'product__name', 'product__sku',
                          'product__category_id', 'product__category__name',
                          month=TruncMonth('order__sale_date'))
-                 .annotate(revenue=Sum(REVENUE), qty=Sum('base_quantity')))
+                 .annotate(revenue=Sum(REVENUE), qty=Sum('base_quantity'),
+                           # quick blends: the cost of what they took from the display
+                           display=Sum('display_cost'),
+                           display_uncosted=Count('id', filter=Q(display_quantity__gt=0, display_cost__isnull=True))))
     # Returns dated in the period: revenue back out, and the cost of the units
     # put back in stock (damaged goods stay a cost)
     from app.models.transactions import SalesReturnItem
@@ -100,6 +105,9 @@ def profit_and_loss(start_date, end_date, store_id=None):
         qty = l['qty'] or 0
         cost = costs.get(l['product_id'])
         cogs = cost * l.get('cogs_qty', qty) if cost is not None else ZERO
+        cogs += Decimal(l.get('display') or 0)
+        if l.get('display_uncosted'):
+            cost = None   # blends sold from a display nothing was ever poured into
         if cost is None and revenue:
             uncosted_ids.add(l['product_id'])
             totals['uncosted_revenue'] += revenue

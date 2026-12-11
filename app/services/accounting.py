@@ -59,6 +59,8 @@ SYSTEM_ACCOUNTS = {
                            'Transfers between bank accounts; nets to zero when both sides are recorded'),
     'receivables': ('1200', 'Accounts receivable', 'ASSET', 'What customers owe'),
     'inventory': ('1300', 'Inventory', 'ASSET', 'Stock at cost'),
+    'display_stock': ('1310', 'Perfume in display', 'ASSET',
+                      'Poured into the display bottles and not yet sold in quick blends, at cost'),
     'suspense': ('1999', 'Suspense (to classify)', 'ASSET',
                  'Bank payments and receipts whose purpose was not recorded'),
     'payables': ('2000', 'Accounts payable', 'LIABILITY', 'What the business owes suppliers'),
@@ -239,6 +241,8 @@ def sync_sale(sale):
     customer = sale.customer
     items = list(sale.items.all())
     cost = items_cost(items, sale.sale_date)
+    # Quick blends: their contents come out of the display, costed when sold
+    shown = _money(sum(i.display_cost or 0 for i in items if i.display_quantity and not i.is_cancelled))
     who = customer.name if customer else 'walk-in customer'
     common = dict(store=sale.store, reference=sale.receipt_no, user=sale.recorded_by)
 
@@ -247,6 +251,7 @@ def sync_sale(sale):
     lines = (pair(ar, sales, sale.total_amount - tax, f'Sale to {who}', customer=customer)
              + pair(ar, account('vat'), tax, f'VAT on sale to {who}', customer=customer)
              + pair(cogs, inv, cost, 'Cost of goods sold')
+             + pair(cogs, account('display_stock'), shown, 'Blends from the display')
              + pair(method_account(sale.payment_method), ar, paid, 'Paid at sale', customer=customer))
     _replace('sale', sale.pk, [dict(common, date=sale.sale_date, description=f'Sale {sale.receipt_no} ({who})',
                                     lines=lines)])
@@ -256,6 +261,7 @@ def sync_sale(sale):
         lines = (pair(sales, ar, sale.total_amount - tax, 'Sale cancelled', customer=customer)
                  + pair(account('vat'), ar, tax, 'VAT on cancelled sale', customer=customer)
                  + pair(inv, cogs, cost, 'Stock returned on cancellation')
+                 + pair(account('display_stock'), cogs, shown, 'Blends back to the display')
                  + pair(ar, method_account(sale.payment_method), sale.amount_paid, 'Refund on cancellation',
                         customer=customer))
         cancel = [dict(common, date=_local_date(sale.cancelled_at), lines=lines,
@@ -414,9 +420,18 @@ def sync_opening_stock(movement):
 
 # ── Rebuild ──────────────────────────────────────────────────────────────
 
+def sync_display_pour(pour):
+    lines = pair(account('display_stock'), account('inventory'), pour.cost,
+                 f'{pour.bottles} x {pour.unit} {pour.product} poured')
+    _replace('display_pour', pour.pk, [dict(date=pour.date, store=pour.store, reference=f'POUR-{pour.pk}',
+                                             user=pour.recorded_by or '', lines=lines,
+                                             description=f'Poured into display: {pour.product}')])
+
+
 def rebuild_all():
     """Regenerate every automatic journal entry (manual entries are kept). Returns counts."""
     from app.models.accounting import JournalEntry
+    from app.models.blends import DisplayPour
     from app.models.customers import Payment
     from app.models.expense import Expense
     from app.models.finance import BankAccount, BankTransaction
@@ -444,6 +459,8 @@ def rebuild_all():
              sync_stock_adjustment),
             ('opening_stock', StockMovement.objects.filter(transaction_type='Initial Stock', quantity__gt=0)
              .select_related('product', 'store'), sync_opening_stock),
+            ('display_pours', DisplayPour.objects.select_related('product', 'unit', 'store', 'recorded_by'),
+             sync_display_pour),
         ]:
             for obj in qs:
                 fn(obj)

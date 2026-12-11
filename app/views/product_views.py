@@ -846,8 +846,11 @@ def all_stores_inventory_view(request):
     total_out_of_stock = sum(data['out_of_stock_count'] for data in stores_data)
     total_value = sum(data['total_inventory_value'] for data in stores_data)
     
+    from app.services import blends as blend_service, display
     context = {
         'stores_data': stores_data,
+        # Poured into blend displays: out of stock, but still worth something
+        'display_value': display.total_value() if blend_service.blends_enabled() else 0,
         'totals': {
             'total_products': total_products,
             'total_low_stock': total_low_stock,

@@ -1,5 +1,6 @@
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 
 
 class BlendRecipe(models.Model):
@@ -41,3 +42,31 @@ class BlendRecipeItem(models.Model):
 
     def __str__(self):
         return f"{self.quantity} {self.product.name}"
+
+
+class DisplayPour(models.Model):
+    """
+    Whole bottles of a product (e.g. 2 x 500 ml of a perfume) poured into a
+    shop's display bottles, from which blends are made and sold. The bottles
+    leave the store's stock at once; their cost moves into the store's
+    display stock (app/services/display.py) and becomes cost of goods as
+    quick blends are sold from it.
+    """
+    store = models.ForeignKey('app.StoreLocation', on_delete=models.PROTECT, related_name='display_pours')
+    product = models.ForeignKey('app.Product', on_delete=models.PROTECT, related_name='display_pours')
+    unit = models.ForeignKey('app.UnitOfMeasure', on_delete=models.PROTECT,
+                             help_text='The bottle size poured, e.g. a 500 ml bottle')
+    bottles = models.PositiveIntegerField(help_text='How many whole bottles')
+    quantity = models.PositiveIntegerField(editable=False, help_text="In the product's base unit (e.g. ml)")
+    cost = models.DecimalField(max_digits=16, decimal_places=0, default=0, editable=False,
+                               help_text='Stock cost of what was poured, when it was poured')
+    date = models.DateField(default=timezone.localdate)
+    recorded_by = models.ForeignKey('auth.User', on_delete=models.SET_NULL, null=True, blank=True)
+    note = models.CharField(max_length=255, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-date', '-id']
+
+    def __str__(self):
+        return f'{self.bottles} x {self.unit} {self.product.name} poured at {self.store.name}'

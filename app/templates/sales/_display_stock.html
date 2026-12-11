@@ -1,0 +1,38 @@
+{% load humanize %}
+{# What is in each store's display (app.services.display.displays): exact totals, per-brand estimate #}
+{% for d in displays %}
+<div class="card">
+    <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <h5 class="card-title mb-0">In the display at {{ d.store.name }}</h5>
+        <div class="text-end">
+            <h4 class="d-inline mb-0 {% if d.quantity < 0 %}text-danger{% endif %}">{{ d.quantity|intcomma }} {{ d.unit }}</h4>
+            <span class="ms-3">worth <strong>{{ d.value|floatformat:0|intcomma }}/-</strong></span>
+            {% if d.per_unit %}<span class="text-muted ms-2">({{ d.per_unit|floatformat:1|intcomma }} per {{ d.unit }})</span>{% endif %}
+        </div>
+    </div>
+    <div class="card-body p-0">
+        {% if d.quantity < 0 %}
+        <div class="alert alert-danger m-3 mb-0">{{ d.shortfall|intcomma }} {{ d.unit }} more has been sold in quick blends than was poured: record the bottles that were poured.</div>
+        {% endif %}
+        <div class="table-responsive">
+            <table class="table mb-0">
+                <thead class="thead-light"><tr><th>Brand</th><th class="text-end">Poured in total</th><th class="text-end">Left (estimate)</th><th class="text-end">Share</th><th class="text-end">Value (estimate)</th></tr></thead>
+                <tbody>
+                    {% for b in d.brands %}
+                    <tr>
+                        <td>{{ b.product.name }}{% if b.product.brand %} <span class="text-muted">({{ b.product.brand }})</span>{% endif %}</td>
+                        <td class="text-end">{{ b.poured|intcomma }} {{ d.unit }}</td>
+                        <td class="text-end">{{ b.left|intcomma }} {{ d.unit }}</td>
+                        <td class="text-end">{{ b.share|floatformat:0 }}%</td>
+                        <td class="text-end">{{ b.value|floatformat:0|intcomma }}/-</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="5" class="text-center text-muted py-3">The display is empty.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <p class="text-muted fs-12 mb-0 px-3 py-2">The total is exact (poured less sold). Quick blends don't say what is in them, so each brand's share is an estimate: every blend is taken to use each brand in proportion to how much of it is in the display.</p>
+    </div>
+</div>
+{% endfor %}

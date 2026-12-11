@@ -102,6 +102,7 @@ def app_menu(request):
                 {'label': 'Sales List', 'url_name': 'sales_list'},
                 {'label': 'Sales Return', 'url_name': 'sales_return_list'},
                 {'label': 'House Blends', 'url_name': 'blend_recipe_list', 'feature': 'enable_blends'},
+                {'label': 'Pour into Display', 'url_name': 'display_pours', 'feature': 'enable_blends'},
                 {'label': 'Quotation', 'url_name': 'under_maintenance_page'},
                 {
                     'label': 'Customer',
@@ -175,6 +176,7 @@ def app_menu(request):
                 # {'label': 'Report details', 'url_name': 'reports_details'},
                 {'label': 'Sales Report', 'url_name': 'sales_details'},
                 {'label': 'Blend Usage', 'url_name': 'blend_usage_report', 'feature': 'enable_blends'},
+                {'label': 'Blend Sales', 'url_name': 'blend_sales_report', 'feature': 'enable_blends'},
                 {'label': 'Purchase Report', 'url_name': 'purchase_details'},
                 {'label': 'Inventory Report', 'url_name': 'inventory_details'},
                 {'label': 'Transfer Report', 'url_name': 'transfer_details'},

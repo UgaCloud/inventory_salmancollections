@@ -29,6 +29,7 @@ from app.views.product_views import bulk_add_categories_view, download_category_
 from app.views import compatibility_views as compat_views
 from .views.reports import sales_report_views, inventory_reports, profit_export
 from app.views import blend_views
+from app.views import display_views
 from app.views import stock_adjustments
 from .views.roles_views import *
 from .views.user_views import *
@@ -179,6 +180,9 @@ urlpatterns = [
     path('sales/blends/<int:recipe_id>/edit/', blend_views.blend_recipe_save_view, name='blend_recipe_edit'),
     path('sales/blends/<int:recipe_id>/delete/', blend_views.blend_recipe_delete_view, name='blend_recipe_delete'),
     path('reports/blend-usage/', blend_views.blend_usage_report_view, name='blend_usage_report'),
+    path('sales/display/', display_views.display_view, name='display_pours'),
+    path('sales/display/<int:pour_id>/undo/', display_views.display_pour_undo_view, name='display_pour_undo'),
+    path('reports/blend-sales/', display_views.blend_sales_report_view, name='blend_sales_report'),
 
     # API endpoints
     path('api/products/autocomplete/', product_autocomplete, name='product_autocomplete'),

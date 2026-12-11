@@ -149,6 +149,8 @@ LOCK_RULES = {
     'BankAccount': _bank_account,
     'StockAdjustment': _simple('created_at', ['status', 'quantity_change', 'unit_cost', 'product_id'],
                                lambda o: f'Stock adjustment {o.reference or o.pk}'),
+    'DisplayPour': _simple('date', ['bottles', 'product_id', 'store_id', 'unit_id'],
+                           lambda o: f'Pour into display {o.pk}'),
     'JournalEntry': _manual_entry,
 }
 
@@ -160,7 +162,7 @@ AUDITED = {
     'PurchaseOrder': 'Purchase order', 'SupplierPayment': 'Supplier payment', 'Expense': 'Expense',
     'BankTransaction': 'Bank transaction', 'BankAccount': 'Bank account', 'StockAdjustment': 'Stock adjustment',
     'PaymentMethod': 'Payment method', 'ExpenseCategory': 'Expense category', 'Account': 'Ledger account',
-    'BooksLock': 'Closing date', 'JournalEntry': 'Journal entry',
+    'BooksLock': 'Closing date', 'JournalEntry': 'Journal entry', 'DisplayPour': 'Pour into display',
 }
 
 

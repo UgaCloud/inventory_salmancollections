@@ -41,6 +41,8 @@ _on_save('app.StoreLocation', accounting.sync_till_float)
 _on_delete('app.StoreLocation', 'till_float')
 _on_save('app.StockAdjustment', accounting.sync_stock_adjustment)
 _on_delete('app.StockAdjustment', 'stock_adjustment')
+_on_save('app.DisplayPour', accounting.sync_display_pour)
+_on_delete('app.DisplayPour', 'display_pour')
 
 
 @receiver(post_save, sender='app.StockMovement', dispatch_uid='journal-opening-stock')

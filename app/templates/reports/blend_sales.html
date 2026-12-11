@@ -1,0 +1,137 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">Blend Sales</h4>
+            <h6>Blends sold and perfume poured, by {{ period }}, from {{ start|date:"M d, Y" }} to {{ end|date:"M d, Y" }}</h6>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-body">
+        <form method="get" class="row g-2 align-items-end">
+            <div class="col-md-2"><label class="form-label">Group by</label>
+                <select name="period" class="form-select">
+                    <option value="day" {% if period == 'day' %}selected{% endif %}>Day</option>
+                    <option value="week" {% if period == 'week' %}selected{% endif %}>Week</option>
+                    <option value="month" {% if period == 'month' %}selected{% endif %}>Month</option>
+                </select>
+            </div>
+            <div class="col-md-3"><label class="form-label">From</label><input type="date" name="start" value="{{ start|date:'Y-m-d' }}" class="form-control"></div>
+            <div class="col-md-3"><label class="form-label">To</label><input type="date" name="end" value="{{ end|date:'Y-m-d' }}" class="form-control"></div>
+            <div class="col-md-2"><label class="form-label">Store</label>
+                <select name="store" class="form-select">
+                    <option value="">All stores</option>
+                    {% for store in stores %}<option value="{{ store.id }}" {% if selected_store == store.id|stringformat:"s" %}selected{% endif %}>{{ store.name }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2"><button type="submit" class="btn btn-primary">Show</button></div>
+        </form>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-md-3"><div class="card"><div class="card-body"><p class="text-muted mb-1">Blend sales</p><h3>{{ totals.revenue|default:0|floatformat:0|intcomma }}/-</h3><small class="text-muted">{{ totals.quick_pieces|default:0|floatformat:0|intcomma }} quick, {{ totals.mixed_pieces|default:0|floatformat:0|intcomma }} made-up</small></div></div></div>
+    <div class="col-md-3"><div class="card"><div class="card-body"><p class="text-muted mb-1">Quick blends: perfume cost</p><h3>{{ totals.quick_cost|default:0|floatformat:0|intcomma }}/-</h3><small class="text-muted">{{ totals.quick_quantity|default:0|floatformat:0|intcomma }} taken from the display</small></div></div></div>
+    <div class="col-md-3"><div class="card"><div class="card-body"><p class="text-muted mb-1">Quick blends less perfume</p><h3>{{ totals.quick_profit|default:0|floatformat:0|intcomma }}/-</h3><small class="text-muted">Before the empty bottles' cost</small></div></div></div>
+    <div class="col-md-3"><div class="card"><div class="card-body"><p class="text-muted mb-1">Poured into the display</p><h3>{{ totals.bottles|default:0|floatformat:0|intcomma }} bottles</h3><small class="text-muted">{{ totals.poured|default:0|floatformat:0|intcomma }}, cost {{ totals.poured_cost|default:0|floatformat:0|intcomma }}/-</small></div></div></div>
+</div>
+
+<div class="card">
+    <div class="card-header"><h5 class="card-title mb-0">By {{ period }}</h5></div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table mb-0">
+                <thead class="thead-light">
+                    <tr>
+                        <th>{{ period|capfirst }}</th>
+                        <th class="text-end">Quick blends</th>
+                        <th class="text-end">From display</th>
+                        <th class="text-end">Quick sales</th>
+                        <th class="text-end">Perfume cost</th>
+                        <th class="text-end">Made-up blends</th>
+                        <th class="text-end">Made-up sales</th>
+                        <th class="text-end">Total sales</th>
+                        <th class="text-end">Bottles poured</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in rows %}
+                    <tr>
+                        <td>{{ row.label }}</td>
+                        <td class="text-end">{{ row.quick_pieces|floatformat:0|intcomma }}</td>
+                        <td class="text-end">{{ row.quick_quantity|floatformat:0|intcomma }}</td>
+                        <td class="text-end">{{ row.quick_revenue|floatformat:0|intcomma }}</td>
+                        <td class="text-end">{{ row.quick_cost|floatformat:0|intcomma }}</td>
+                        <td class="text-end">{{ row.mixed_pieces|floatformat:0|intcomma }}</td>
+                        <td class="text-end">{{ row.mixed_revenue|floatformat:0|intcomma }}</td>
+                        <td class="text-end fw-semibold">{{ row.revenue|floatformat:0|intcomma }}</td>
+                        <td class="text-end">{{ row.bottles|floatformat:0|intcomma }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="9" class="text-center text-muted py-4">No blends sold or poured in this period.</td></tr>
+                    {% endfor %}
+                </tbody>
+                {% if rows %}
+                <tfoot>
+                    <tr class="fw-bold">
+                        <td>Total</td>
+                        <td class="text-end">{{ totals.quick_pieces|floatformat:0|intcomma }}</td>
+                        <td class="text-end">{{ totals.quick_quantity|floatformat:0|intcomma }}</td>
+                        <td class="text-end">{{ totals.quick_revenue|floatformat:0|intcomma }}</td>
+                        <td class="text-end">{{ totals.quick_cost|floatformat:0|intcomma }}</td>
+                        <td class="text-end">{{ totals.mixed_pieces|floatformat:0|intcomma }}</td>
+                        <td class="text-end">{{ totals.mixed_revenue|floatformat:0|intcomma }}</td>
+                        <td class="text-end">{{ totals.revenue|floatformat:0|intcomma }}</td>
+                        <td class="text-end">{{ totals.bottles|floatformat:0|intcomma }}</td>
+                    </tr>
+                </tfoot>
+                {% endif %}
+            </table>
+        </div>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-header"><h5 class="card-title mb-0">Quick blends by size</h5></div>
+            <div class="card-body p-0">
+                <table class="table mb-0">
+                    <thead class="thead-light"><tr><th>Bottle</th><th class="text-end">Sold</th><th class="text-end">Sales</th><th class="text-end">Perfume cost</th></tr></thead>
+                    <tbody>
+                        {% for row in by_size %}
+                        <tr><td>{{ row.product__name }}</td><td class="text-end">{{ row.pieces|intcomma }}</td><td class="text-end">{{ row.revenue|floatformat:0|intcomma }}</td><td class="text-end">{{ row.cost|default:0|intcomma }}</td></tr>
+                        {% empty %}
+                        <tr><td colspan="4" class="text-center text-muted py-4">No quick blends sold in this period.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-header"><h5 class="card-title mb-0">Poured into the display</h5></div>
+            <div class="card-body p-0">
+                <table class="table mb-0">
+                    <thead class="thead-light"><tr><th>Product</th><th class="text-end">Bottles</th><th class="text-end">Poured</th><th class="text-end">Cost</th></tr></thead>
+                    <tbody>
+                        {% for row in by_product %}
+                        <tr><td>{{ row.product__name }}</td><td class="text-end">{{ row.bottles|intcomma }} x {{ row.unit__name }}</td><td class="text-end">{{ row.poured|intcomma }}</td><td class="text-end">{{ row.cost|floatformat:0|intcomma }}</td></tr>
+                        {% empty %}
+                        <tr><td colspan="4" class="text-center text-muted py-4">Nothing poured in this period.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% include 'sales/_display_stock.html' %}
+{% endblock %}

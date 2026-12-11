@@ -1,0 +1,136 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">Pour into Display</h4>
+            <h6>Whole bottles poured into the display bottles that quick blends are made from</h6>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header"><h5 class="card-title mb-0">Record a pour</h5></div>
+    <div class="card-body">
+        {% if products %}
+        <form method="post" class="row g-2 align-items-end" id="pour-form">
+            {% csrf_token %}
+            <div class="col-md-2">
+                <label class="form-label" for="pour-store">Store</label>
+                <select name="store" id="pour-store" class="form-select" required>
+                    {% for store in stores %}<option value="{{ store.id }}" {% if default_store and store.id == default_store.id %}selected{% endif %}>{{ store.name }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="col-md-4">
+                <label class="form-label" for="pour-product">Product</label>
+                <select name="product" id="pour-product" class="form-select" required>
+                    <option value="">Choose a product</option>
+                    {% for p in products %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label" for="pour-unit">Bottle size</label>
+                <select name="unit" id="pour-unit" class="form-select" required></select>
+            </div>
+            <div class="col-md-1">
+                <label class="form-label" for="pour-bottles">Bottles</label>
+                <input type="number" name="bottles" id="pour-bottles" class="form-control" min="1" step="1" value="1" required>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label" for="pour-note">Note</label>
+                <input type="text" name="note" id="pour-note" class="form-control" maxlength="255" placeholder="Optional">
+            </div>
+            <div class="col-md-1"><button type="submit" class="btn btn-primary w-100">Pour</button></div>
+            <div class="col-12"><small class="text-muted" id="pour-summary">The bottles leave this store's stock now; their cost becomes cost of goods as quick blends are sold.</small></div>
+        </form>
+        {{ products|json_script:"pour-products" }}
+        {% else %}
+        <p class="mb-0 text-muted">No product can be poured yet. A product needs a bottle size among its unit prices, e.g. unit "Bottle 500 ml" with a conversion factor of 500 over its base unit (ml).</p>
+        {% endif %}
+    </div>
+</div>
+
+{% include 'sales/_display_stock.html' %}
+
+<div class="card">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <h5 class="card-title mb-0">Pours</h5>
+        <form method="get" class="d-flex gap-2">
+            <select name="store" class="form-select form-select-sm" onchange="this.form.submit()">
+                <option value="">All stores</option>
+                {% for store in stores %}<option value="{{ store.id }}" {% if selected_store == store.id|stringformat:"s" %}selected{% endif %}>{{ store.name }}</option>{% endfor %}
+            </select>
+        </form>
+    </div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table mb-0">
+                <thead class="thead-light"><tr><th>Date</th><th>Store</th><th>Product</th><th class="text-end">Bottles</th><th class="text-end">Poured</th><th class="text-end">Cost</th><th>By</th><th>Note</th>{% if can_undo %}<th></th>{% endif %}</tr></thead>
+                <tbody>
+                    {% for pour in pours %}
+                    <tr>
+                        <td>{{ pour.date|date:"M d, Y" }}</td>
+                        <td>{{ pour.store.name }}</td>
+                        <td>{{ pour.product.name }}</td>
+                        <td class="text-end">{{ pour.bottles }} x {{ pour.unit }}</td>
+                        <td class="text-end">{{ pour.quantity|intcomma }}</td>
+                        <td class="text-end">{{ pour.cost|intcomma }}/-</td>
+                        <td>{{ pour.recorded_by|default:"" }}</td>
+                        <td>{{ pour.note }}</td>
+                        {% if can_undo %}
+                        <td class="text-end">
+                            <form method="post" action="{% url 'display_pour_undo' pour.id %}" class="d-inline undo-pour-form">
+                                {% csrf_token %}
+                                <button type="submit" class="btn btn-sm btn-outline-danger" title="Put the bottles back in stock">Undo</button>
+                            </form>
+                        </td>
+                        {% endif %}
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="9" class="text-center text-muted py-4">No pours recorded yet.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+    const data = document.getElementById('pour-products');
+    if (!data) return;
+    const products = JSON.parse(data.textContent);
+    const productSelect = document.getElementById('pour-product');
+    const unitSelect = document.getElementById('pour-unit');
+    const bottles = document.getElementById('pour-bottles');
+    const summary = document.getElementById('pour-summary');
+    const fmt = n => Math.round(n).toLocaleString('en-US');
+    function product() { return products.find(p => String(p.id) === productSelect.value); }
+    function fillSizes() {
+        const p = product();
+        unitSelect.innerHTML = '';
+        (p ? p.sizes : []).forEach(s => unitSelect.add(new Option(`${s.name} (${fmt(s.holds)} ${p.base_unit})`, s.id)));
+        describe();
+    }
+    function describe() {
+        const p = product();
+        const size = p && p.sizes.find(s => String(s.id) === unitSelect.value);
+        const n = parseInt(bottles.value, 10);
+        if (p && size && n > 0) {
+            summary.textContent = `${n} x ${size.name} = ${fmt(n * size.holds)} ${p.base_unit} into the display. `
+                + 'The bottles leave this store\'s stock now.';
+        }
+    }
+    productSelect.addEventListener('change', fillSizes);
+    if (window.jQuery) jQuery(productSelect).on('select2:select', fillSizes);
+    unitSelect.addEventListener('change', describe);
+    bottles.addEventListener('input', describe);
+    fillSizes();
+})();
+document.querySelectorAll('.undo-pour-form').forEach(f => f.addEventListener('submit', e => {
+    if (!window.confirm('Undo this pour and put the bottles back in stock?')) e.preventDefault();
+}));
+</script>
+{% endblock %}

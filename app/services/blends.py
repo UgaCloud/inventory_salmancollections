@@ -11,9 +11,15 @@ A blend is saved as ordinary sale lines:
 So stock deduction, cancellation, deletion, store moves and cost of goods
 all work on them unchanged.
 
+A quick blend is a blend made from the shop's display without saying
+what is in it (app/services/display.py): "3 x 6 ml" is one bottle line of
+3 bottles at the bottle's blend price, no ingredient lines; the bottles
+leave stock and 18 ml leaves the display, costed when sold.
+
 The Record Sale page sends the blends as JSON in the `blends` field:
   [{"recipe": 3 | null, "bottle": 12, "level": "RETAIL" | "WHOLESALE",
-    "ingredients": [{"product": 5, "quantity": 4}, {"product": 7, "quantity": 2}]}]
+    "ingredients": [{"product": 5, "quantity": 4}, {"product": 7, "quantity": 2}]},
+   {"quick": true, "bottle": 12, "level": "RETAIL", "quantity": 3}]
 Prices are never taken from the browser.
 """
 import json
@@ -25,6 +31,7 @@ from app.models.products import Product, ProductUnitPrice
 from app.models.transactions import SalesItem
 
 CUSTOM_BLEND_NAME = 'Custom blend'
+QUICK_BLEND_NAME = 'Quick blend'
 
 
 def blends_enabled():
@@ -47,10 +54,16 @@ class BlendSpec:
     level: str = ProductUnitPrice.RETAIL
     recipe: BlendRecipe = None
     ingredients: list = field(default_factory=list)
+    quantity: int = 1          # bottles (more than 1 only for a quick blend)
+    quick: bool = False        # made from the display, no ingredients
+
+    @property
+    def total(self):
+        return self.price * self.quantity
 
     def stock_needed(self):
         """product_id -> base units this blend takes out of stock."""
-        needed = {self.bottle.pk: 1}
+        needed = {self.bottle.pk: self.quantity}
         for ing in self.ingredients:
             needed[ing.product.pk] = needed.get(ing.product.pk, 0) + ing.quantity
         return needed
@@ -130,6 +143,15 @@ def build_blends(raw):
             errors.append(f'{label}: {bottle.name} cannot be sold as a blend: {problem} (Products > Edit).')
             continue
 
+        if blend.get('quick') is True:
+            quantity = _as_int(blend.get('quantity'))
+            if quantity is None or quantity < 1:
+                errors.append(f'{label}: enter how many {bottle.name} blends (a whole number, at least 1).')
+                continue
+            specs.append(BlendSpec(bottle=bottle, bottle_unit=unit, price=price, level=level,
+                                   name=QUICK_BLEND_NAME, quantity=quantity, quick=True))
+            continue
+
         recipe = None
         recipe_id = blend.get('recipe')
         if recipe_id not in (None, ''):
@@ -202,14 +224,21 @@ def stock_needed(specs):
 
 
 def blends_total(specs):
-    return sum(spec.price for spec in specs)
+    return sum(spec.total for spec in specs)
 
 
 def save_blend(sale, spec):
-    """Create the bottle line and its ingredient lines (signals take the stock)."""
+    """Create the bottle line and its ingredient lines (signals take the stock).
+    A quick blend has no ingredient lines: it takes its contents from the
+    sale store's display, at the display's cost now."""
+    extra = {}
+    if spec.quick:
+        from app.services import display
+        taken = spec.bottle.blend_capacity * spec.quantity
+        extra = dict(display_quantity=taken, display_cost=display.cost_of(sale.store, taken))
     bottle_line = SalesItem.objects.create(
-        order=sale, product=spec.bottle, unit=spec.bottle_unit, quantity=1,
-        sale_price=spec.price, price_level=spec.level, is_blend=True, blend_name=spec.name)
+        order=sale, product=spec.bottle, unit=spec.bottle_unit, quantity=spec.quantity,
+        sale_price=spec.price, price_level=spec.level, is_blend=True, blend_name=spec.name, **extra)
     for ing in spec.ingredients:
         SalesItem.objects.create(
             order=sale, product=ing.product, unit=ing.unit, quantity=ing.quantity,

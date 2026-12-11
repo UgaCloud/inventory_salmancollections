@@ -169,6 +169,9 @@
                         <i class="fas fa-plus"></i> Add Item
                     </button>
                     {% if blend_setup %}
+                    <button type="button" class="btn btn-primary btn-sm ms-1" id="open-quick-blend-modal">
+                        <i class="fas fa-bolt"></i> Quick Blend
+                    </button>
                     <button type="button" class="btn btn-outline-primary btn-sm ms-1" id="open-blend-modal">
                         <i class="fas fa-flask"></i> Add Blend
                     </button>
@@ -194,10 +197,10 @@
                             </thead>
                             <tbody id="blends-body">
                                 {% for blend in existing_blends %}
-                                <tr class="existing-blend-row" data-price="{{ blend.sale_price|floatformat:0 }}">
+                                <tr class="existing-blend-row" data-price="{{ blend.amount|floatformat:0 }}">
                                     <td><strong>{{ blend.blend_name }}</strong>{% if blend.price_level == 'WHOLESALE' %} <span class="badge bg-info">Wholesale</span>{% endif %}<small class="d-block text-muted">{{ blend.product.name }}</small></td>
-                                    <td>{% for ing in blend.blend_ingredients.all %}{{ ing.quantity }} {{ ing.unit }} {{ ing.product.name }}{% if not forloop.last %} + {% endif %}{% endfor %}</td>
-                                    <td class="text-center fw-bold">{{ blend.sale_price|floatformat:0 }}</td>
+                                    <td>{% if blend.display_quantity %}{{ blend.quantity }} x {{ blend.product.blend_capacity }}, from the display{% else %}{% for ing in blend.blend_ingredients.all %}{{ ing.quantity }} {{ ing.unit }} {{ ing.product.name }}{% if not forloop.last %} + {% endif %}{% endfor %}{% endif %}</td>
+                                    <td class="text-center fw-bold">{{ blend.amount|floatformat:0 }}</td>
                                     <td class="text-center">
                                         <label class="small text-nowrap"><input type="checkbox" name="remove_blend" value="{{ blend.pk }}" class="remove-existing-blend"> Remove</label>
                                     </td>
@@ -358,6 +361,44 @@
           <div class="modal-footer">
             <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
             <button type="button" class="btn btn-primary" id="blend-save" disabled>Add to Sale</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <!-- Quick Blend panel: a size and how many, made from the display (app.services.display) -->
+    <div class="modal fade" id="quickBlendModal" tabindex="-1" aria-labelledby="quickBlendModalLabel" aria-hidden="true">
+      <div class="modal-dialog">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title" id="quickBlendModalLabel">Quick Blend</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <div class="mb-3">
+              <label class="form-label fw-bold" for="quick-bottle">Size</label>
+              <select id="quick-bottle" class="form-select"></select>
+              <small id="quick-bottle-available" class="text-muted"></small>
+            </div>
+            <div class="row g-2">
+              <div class="col-6">
+                <label class="form-label fw-bold" for="quick-qty">How many</label>
+                <input type="number" id="quick-qty" class="form-control" min="1" step="1" value="1">
+              </div>
+              <div class="col-6">
+                <label class="form-label fw-bold" for="quick-level">Price level</label>
+                <select id="quick-level" class="form-select">
+                  <option value="RETAIL">Retail</option>
+                  <option value="WHOLESALE">Wholesale</option>
+                </select>
+              </div>
+            </div>
+            <div class="mt-3 fs-16">Total: <span id="quick-total" class="fw-bold">0</span></div>
+            <div id="quick-error" class="text-danger mt-1"></div>
+            <small class="text-muted d-block mt-2">No need to say what is in it: the perfume comes from the display, and the empty bottles leave stock.</small>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+            <button type="button" class="btn btn-primary" id="quick-save" disabled>Add to Sale</button>
           </div>
         </div>
       </div>
@@ -1659,7 +1700,7 @@
             let total = 0;
             if (blendSetup) {
                 pendingBlends.forEach(b => {
-                    total += blendPrice(blendSetup.bottles.find(x => x.id === b.bottle), b.level) || 0;
+                    total += (blendPrice(blendSetup.bottles.find(x => x.id === b.bottle), b.level) || 0) * (b.quick ? b.quantity : 1);
                 });
             }
             document.querySelectorAll('.existing-blend-row').forEach(row => {
@@ -1708,9 +1749,9 @@
                 .map(p => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');
 
             function syncInput() {
-                input.value = pendingBlends.length ? JSON.stringify(pendingBlends.map(b => ({
-                    recipe: b.recipe, bottle: b.bottle, level: b.level, ingredients: b.ingredients,
-                }))) : '';
+                input.value = pendingBlends.length ? JSON.stringify(pendingBlends.map(b => b.quick
+                    ? { quick: true, bottle: b.bottle, level: b.level, quantity: b.quantity }
+                    : { recipe: b.recipe, bottle: b.bottle, level: b.level, ingredients: b.ingredients })) : '';
             }
 
             function describe(blend) {
@@ -1725,13 +1766,16 @@
                 pendingBlends.forEach((blend, index) => {
                     const bottle = byId(blendSetup.bottles, blend.bottle);
                     const recipe = blend.recipe ? byId(blendSetup.recipes, blend.recipe) : null;
+                    const name = blend.quick ? 'Quick blend' : (recipe ? recipe.name : 'Custom blend');
+                    const mix = blend.quick ? `${blend.quantity} x ${bottle ? bottle.capacity : '?'}, from the display` : describe(blend);
+                    const price = (blendPrice(bottle, blend.level) || 0) * (blend.quick ? blend.quantity : 1);
                     body.insertAdjacentHTML('beforeend', `
                         <tr class="new-blend-row">
-                            <td><strong>${escapeHtml(recipe ? recipe.name : 'Custom blend')}</strong>
+                            <td><strong>${escapeHtml(name)}</strong>
                                 ${blend.level === 'WHOLESALE' ? '<span class="badge bg-info">Wholesale</span>' : ''}
                                 <small class="d-block text-muted">${bottle ? escapeHtml(bottle.name) : '?'}</small></td>
-                            <td>${describe(blend)}</td>
-                            <td class="text-center fw-bold">${formatNumber(blendPrice(bottle, blend.level) || 0)}</td>
+                            <td>${mix}</td>
+                            <td class="text-center fw-bold">${formatNumber(price)}</td>
                             <td class="text-center"><button type="button" class="btn btn-danger btn-sm remove-blend" data-index="${index}"><i class="fas fa-trash"></i></button></td>
                         </tr>`);
                 });
@@ -1749,7 +1793,10 @@
 
             // Restore blends sent back after a failed save
             if (input.value) {
-                try { pendingBlends = JSON.parse(input.value).map(b => ({
+                try { pendingBlends = JSON.parse(input.value).map(b => b.quick === true ? ({
+                    quick: true, bottle: parseInt(b.bottle, 10), quantity: parseInt(b.quantity, 10) || 1,
+                    level: b.level === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL',
+                }) : ({
                     recipe: b.recipe ? parseInt(b.recipe, 10) : null, bottle: parseInt(b.bottle, 10),
                     level: b.level === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL',
                     ingredients: (b.ingredients || []).map(i => ({product: parseInt(i.product, 10), quantity: parseInt(i.quantity, 10)})),
@@ -1888,6 +1935,65 @@
                 pendingBlends.push({ recipe: recipeSelect.value ? parseInt(recipeSelect.value, 10) : null, ...blend });
                 renderBlends();
                 bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+            });
+
+            // ---- Quick blend: a size and how many, from the display ----
+            const quickModal = document.getElementById('quickBlendModal');
+            const quickBottle = document.getElementById('quick-bottle');
+            const quickQty = document.getElementById('quick-qty');
+            const quickLevel = document.getElementById('quick-level');
+            const quickSave = document.getElementById('quick-save');
+            quickBottle.add(new Option('Choose a size', ''));
+            blendSetup.bottles.forEach(b => {
+                const option = new Option(b.problem ? `${b.name} (${b.capacity}) - ${b.problem}`
+                    : `${b.name} (${b.capacity}) - ${formatNumber(b.price)}`, b.id);
+                option.disabled = !!b.problem;
+                quickBottle.add(option);
+            });
+
+            function readQuick() {
+                const bottle = byId(blendSetup.bottles, parseInt(quickBottle.value, 10));
+                const qtyText = quickQty.value.trim();
+                const quantity = /^\d+$/.test(qtyText) ? parseInt(qtyText, 10) : 0;
+                const price = blendPrice(bottle, quickLevel.value);
+                let error = '';
+                if (!bottle) error = 'Choose a size.';
+                else if (price == null) error = `${bottle.name} has no ${quickLevel.value === 'WHOLESALE' ? 'wholesale ' : ''}blend price (Products > Edit).`;
+                else if (quantity < 1) error = 'Enter how many (a whole number, at least 1).';
+                document.getElementById('quick-total').textContent = formatNumber((price || 0) * (quantity || 0));
+                document.getElementById('quick-error').textContent = error;
+                quickSave.disabled = !!error;
+                return error ? null : { quick: true, bottle: bottle.id, level: quickLevel.value, quantity };
+            }
+
+            async function showQuickAvailable() {
+                const note = document.getElementById('quick-bottle-available');
+                note.textContent = '';
+                if (!quickBottle.value) return;
+                if (!saleStoreId()) { note.textContent = "Choose the sale's store to see stock."; return; }
+                const info = await fetchProductStockInfo(quickBottle.value, saleStoreId());
+                if (info) note.textContent = `Empty bottles in stock in this store: ${formatNumber(info.available_stock || 0)}`;
+            }
+
+            quickBottle.addEventListener('change', () => { readQuick(); showQuickAvailable(); });
+            quickQty.addEventListener('input', readQuick);
+            quickLevel.addEventListener('change', readQuick);
+            document.getElementById('open-quick-blend-modal').addEventListener('click', function () {
+                quickQty.value = '1';
+                quickLevel.value = 'RETAIL';
+                readQuick();
+                showQuickAvailable();
+                bootstrap.Modal.getOrCreateInstance(quickModal).show();
+                setTimeout(() => quickBottle.focus(), 300);
+            });
+            quickSave.addEventListener('click', function () {
+                const blend = readQuick();
+                if (!blend) return;
+                // The same size and level again: add to that line instead of a new one
+                const same = pendingBlends.find(b => b.quick && b.bottle === blend.bottle && b.level === blend.level);
+                if (same) same.quantity += blend.quantity; else pendingBlends.push(blend);
+                renderBlends();
+                bootstrap.Modal.getOrCreateInstance(quickModal).hide();
             });
         }
     </script>

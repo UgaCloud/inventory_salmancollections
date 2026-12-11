@@ -98,11 +98,11 @@ def blend_usage_report_view(request):
                    .order_by('-used', 'product__name'))
     bottles = (lines.filter(is_blend=True)
                .values('product_id', 'product__name')
-               .annotate(sold=Count('id'), revenue=Sum(F('quantity') * F('sale_price')))
+               .annotate(sold=Sum('quantity'), revenue=Sum(F('quantity') * F('sale_price')))
                .order_by('-sold', 'product__name'))
     named = (lines.filter(is_blend=True)
              .values('blend_name')
-             .annotate(sold=Count('id'))
+             .annotate(sold=Sum('quantity'))
              .order_by('-sold', 'blend_name'))
     return render(request, 'reports/blend_usage.html', {
         'ingredients': ingredients, 'bottles': bottles, 'named': named,

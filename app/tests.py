@@ -3781,3 +3781,227 @@ class DefaultDataTests(TestCase):
         out = StringIO()
         call_command('load_defaults', '--dry-run', stdout=out)
         self.assertIn('Would add 0', out.getvalue())
+
+
+from django.utils import timezone  # noqa: E402
+
+
+class QuickBlendTests(TestCase):
+    """Quick blends sold from the shop's display, and pouring bottles into it (app/services/display.py)."""
+
+    setUp_blends = BlendTests.setUp
+    make_product = BlendTests.make_product
+    stock = BlendTests.stock
+    post_data = BlendTests.post_data
+    errors = BlendTests.errors
+
+    def setUp(self):
+        self.setUp_blends()
+        # Oud: kept in ml, bought in 500 ml bottles at 300 per ml
+        self.bottle500 = UnitOfMeasure.objects.create(name='Bottle 500 ml', abbreviation='btl')
+        self.oud = self.make_product('Oud', self.ml, 500, stock=2000, cost=300)
+        ProductUnitPrice.objects.create(product=self.oud, unit=self.bottle500, conversion_factor=500, price=200000)
+
+    def quick(self, quantity, level='RETAIL', bottle=None):
+        return {'quick': True, 'bottle': (bottle or self.bottle).pk, 'level': level, 'quantity': quantity}
+
+    def sell(self, *blends, total=0):
+        r = self.client.post(reverse('record_sale'), self.post_data(list(blends), total=total))
+        self.assertEqual(r.status_code, 302, self.errors(r))
+        return Sales.objects.order_by('-id').first()
+
+    def pour(self, bottles=1, product=None, unit=None):
+        from app.services import display
+        return display.record_pour(
+            self.store, product or self.oud, unit or self.bottle500, bottles, user=self.user)
+
+    def balance(self, key):
+        from django.db.models import Sum
+        from app.models.accounting import JournalLine
+        from app.services.accounting import account
+        t = JournalLine.objects.filter(account=account(key)).aggregate(d=Sum('debit'), c=Sum('credit'))
+        return (t['d'] or 0) - (t['c'] or 0)
+
+    def test_pour_takes_whole_bottles_out_of_stock_into_the_display(self):
+        from app.services import display
+        pour = self.pour(2)
+        self.assertEqual((pour.quantity, pour.cost), (1000, 300000))
+        self.assertEqual(self.stock(self.oud), 1000)
+        self.assertEqual(display.level(self.store), (1000, Decimal(300000)))
+        self.assertEqual(self.balance('display_stock'), 300000)            # moved, not spent:
+        self.assertEqual(self.balance('cogs'), 0)                          # no cost of goods yet
+
+    def test_pour_refuses_part_bottles_too_many_and_mixed_units(self):
+        from django.core.exceptions import ValidationError
+        for kwargs in ({'unit': self.ml},                                  # ml is not a bottle size
+                       {'bottles': 5},                                     # only 4 bottles in stock
+                       {'bottles': 0}):
+            with self.assertRaises(ValidationError):
+                self.pour(**kwargs)
+        self.pour(1)
+        grams = UnitOfMeasure.objects.create(name='Gram', abbreviation='g')
+        tub = UnitOfMeasure.objects.create(name='Tub 100 g', abbreviation='tub')
+        musk = self.make_product('Musk paste', grams, 100, stock=500, cost=50)
+        ProductUnitPrice.objects.create(product=musk, unit=tub, conversion_factor=100, price=5000)
+        with self.assertRaises(ValidationError) as e:                       # the display is in ml
+            self.pour(1, product=musk, unit=tub)
+        self.assertIn('measured in ml', str(e.exception))
+        self.assertEqual(self.stock(self.oud), 1500)
+
+    def test_quick_blend_takes_bottles_and_display_at_the_average_cost(self):
+        from app.services import display
+        from app.services.profit import profit_and_loss
+        # The empty bottles' purchase cost (500 each), as the profit report reads it
+        supplier = Supplier.objects.create(name='Bottle Co')
+        order = PurchaseOrder.objects.create(supplier=supplier, store=self.store, status='PENDING', recorded_by='x')
+        PurchaseOrderItem.objects.create(order=order, product=self.bottle, unit=self.piece, quantity=10, unit_cost=500)
+        self.pour(1)                                                        # 500 ml at 300 = 150,000
+        sale = self.sell(self.quick(3), total=75000)
+        self.assertEqual((sale.total_amount, sale.balance), (75000, 0))    # 3 x 25,000
+        line = sale.items.get()
+        self.assertEqual((line.quantity, line.display_quantity, line.display_cost), (3, 18, 5400))
+        self.assertEqual(self.stock(self.bottle), 7)                       # 3 empty bottles out
+        self.assertEqual(self.stock(self.oud), 1500)                       # stock bottles untouched
+        self.assertEqual(display.level(self.store), (482, Decimal(144600)))
+        self.assertEqual(self.balance('display_stock'), 144600)
+        self.assertEqual(self.balance('cogs'), 5400 + 3 * 500)             # perfume + empty bottles
+        today = timezone.localdate()
+        pl = profit_and_loss(today, today)
+        self.assertEqual(pl['total_revenue'], 75000)
+        self.assertEqual(pl['total_cogs'], 5400 + 3 * 500)
+        self.assertEqual(pl['uncosted_revenue'], 0)
+
+    def test_two_quick_blends_and_a_mixed_blend_in_one_sale(self):
+        self.pour(1)
+        blend = {'recipe': None, 'bottle': self.bottle.pk,
+                 'ingredients': [{'product': self.dior.pk, 'quantity': 4}, {'product': self.ck.pk, 'quantity': 2}]}
+        sale = self.sell(self.quick(2), self.quick(1, level='WHOLESALE'), blend, total=0)
+        self.assertEqual(sale.total_amount, 2 * 25000 + 20000 + 25000)
+        self.assertEqual(self.stock(self.bottle), 6)                       # 2 + 1 + 1 bottles
+        self.assertEqual(sum(i.display_quantity for i in sale.items.all()), 18)
+        self.assertEqual(sale.number_of_items, 3)
+
+    def test_cancelling_puts_the_blend_back_in_the_display(self):
+        from app.services import display
+        self.pour(1)
+        sale = self.sell(self.quick(2), total=50000)
+        r = self.client.post(reverse('cancel_sale', args=[sale.pk]), {'reason': 'Wrong size'})
+        self.assertEqual(r.status_code, 302)
+        sale.refresh_from_db()
+        self.assertTrue(sale.is_cancelled)
+        self.assertEqual(display.level(self.store), (500, Decimal(150000)))
+        self.assertEqual(self.balance('display_stock'), 150000)
+        self.assertEqual(self.stock(self.bottle), 10)
+
+    def test_sold_before_any_pour_is_uncosted_then_overdrawn_uses_the_average(self):
+        from app.services import display
+        from app.services.profit import profit_and_loss
+        first = self.sell(self.quick(1), total=25000).items.get()
+        self.assertIsNone(first.display_cost)                              # nothing ever poured
+        today = timezone.localdate()
+        self.assertEqual(profit_and_loss(today, today)['uncosted_revenue'], 25000)
+        self.pour(1)                                                        # 500 ml at 300
+        Product.objects.filter(pk=self.bottle.pk).update(blend_capacity=400)
+        self.sell(self.quick(2), total=50000)                              # 800 ml from 494: overdrawn
+        third = self.sell(self.quick(1), total=25000).items.get()
+        self.assertEqual(third.display_cost, 400 * 300)                    # average of all pours
+        self.assertLess(display.level(self.store)[0], 0)
+
+    def test_undo_pour_is_for_admins_and_puts_the_bottles_back(self):
+        from app.models.blends import DisplayPour
+        from app.models.human_resource import Role
+        pour = self.pour(2)
+        clerk = User.objects.create_user('clerk', 'c@example.com', 'pw')
+        Role.objects.create(name='Sales').apply_to_user(clerk)
+        self.client.force_login(clerk)
+        self.client.post(reverse('display_pour_undo', args=[pour.pk]))
+        self.assertTrue(DisplayPour.objects.filter(pk=pour.pk).exists())
+        self.client.force_login(self.user)
+        self.client.post(reverse('display_pour_undo', args=[pour.pk]))
+        self.assertFalse(DisplayPour.objects.exists())
+        self.assertEqual(self.stock(self.oud), 2000)
+        self.assertEqual(self.balance('display_stock'), 0)
+
+    def test_pages_and_report(self):
+        from app.services import display
+        r = self.client.post(reverse('display_pours'), {'store': self.store.pk, 'product': self.oud.pk,
+                                                        'unit': self.bottle500.pk, 'bottles': '1', 'note': 'Morning'})
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(self.stock(self.oud), 1500)
+        self.sell(self.quick(3), total=75000)
+        page = self.client.get(reverse('display_pours'))
+        self.assertContains(page, 'Oud')
+        self.assertContains(page, '482')                                    # ml left in the display
+        for period in ('day', 'week', 'month'):
+            r = self.client.get(reverse('blend_sales_report'), {'period': period})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.context['totals']['quick_pieces'], 3)
+            self.assertEqual(r.context['totals']['revenue'], 75000)
+            self.assertEqual(r.context['totals']['bottles'], 1)
+        report = display.blend_sales(timezone.localdate(), timezone.localdate())
+        self.assertEqual(report['by_size'][0]['pieces'], 3)
+        self.assertEqual(self.client.get(reverse('record_sale')).status_code, 200)
+
+    def test_rebuilding_the_journal_keeps_the_display(self):
+        from app.services import accounting
+        self.pour(1)
+        self.sell(self.quick(3), total=75000)
+        before = (self.balance('display_stock'), self.balance('cogs'))
+        accounting.rebuild_all()
+        self.assertEqual((self.balance('display_stock'), self.balance('cogs')), before)
+        self.assertEqual(before, (144600, 5400 + 3 * 500))
+
+    def test_quick_blend_rejects_a_bad_quantity(self):
+        for q in (0, -1, '2.5', None):
+            r = self.client.post(reverse('record_sale'), self.post_data([self.quick(q)], total=0))
+            self.assertEqual(r.status_code, 200, q)
+        self.assertFalse(Sales.objects.exists())
+        self.assertEqual(self.stock(self.bottle), 10)
+
+    def add_musk(self):
+        # A second perfume, 100 per ml, also bought in 500 ml bottles
+        musk = self.make_product('Musk', self.ml, 200, stock=1000, cost=100)
+        ProductUnitPrice.objects.create(product=musk, unit=self.bottle500, conversion_factor=500, price=70000)
+        return musk
+
+    def test_display_by_brand_shares_blends_in_proportion_and_adds_up(self):
+        from app.services import display
+        musk = self.add_musk()
+        self.pour(1)                                                        # Oud 500 ml, 150,000
+        self.pour(1, product=musk)                                          # Musk 500 ml, 50,000
+        self.sell(self.quick(3), total=75000)                               # 18 ml at 200 average
+        quantity, value = display.level(self.store)
+        self.assertEqual((quantity, value), (982, Decimal(196400)))
+        rows, shortfall = display.by_brand(self.store)
+        self.assertEqual(shortfall, 0)
+        self.assertEqual({r['product'].name: r['left'] for r in rows}, {'Oud': 491, 'Musk': 491})
+        self.assertEqual(sum(r['left'] for r in rows), quantity)           # estimates add up to the exact total
+        self.assertAlmostEqual(float(sum(r['value'] for r in rows)), 196400, places=2)
+        values = {r['product'].name: round(r['value']) for r in rows}
+        self.assertEqual(values, {'Oud': 147300, 'Musk': 49100})            # each at its own cost
+        self.assertEqual({round(r['share']) for r in rows}, {50})
+
+    def test_display_by_brand_covers_blends_sold_before_the_pour(self):
+        from app.services import display
+        self.sell(self.quick(3), total=75000)                               # nothing poured yet
+        rows, shortfall = display.by_brand(self.store)
+        self.assertEqual((rows, shortfall), ([], 18))
+        self.pour(1)
+        rows, shortfall = display.by_brand(self.store)
+        self.assertEqual(([(r['product'].name, r['left']) for r in rows], shortfall), ([('Oud', 482)], 0))
+
+    def test_display_stock_shows_on_the_pages_and_in_stock_value(self):
+        musk = self.add_musk()
+        self.pour(2)
+        self.pour(1, product=musk)
+        self.sell(self.quick(5), total=125000)
+        page = self.client.get(reverse('display_pours'))
+        self.assertContains(page, 'Left (estimate)')
+        self.assertContains(page, 'Musk')
+        self.assertEqual([b['product'].name for b in page.context['displays'][0]['brands']], ['Oud', 'Musk'])
+        report = self.client.get(reverse('blend_sales_report'))
+        self.assertContains(report, 'In the display at Shop')
+        overview = self.client.get(reverse('all_stores_inventory'))
+        from app.services import display
+        self.assertEqual(overview.context['display_value'], display.level(self.store)[1])
+        self.assertContains(overview, 'of perfume in blend displays')
