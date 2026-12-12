@@ -21,6 +21,8 @@ MODULE_CHOICES = [
     (14, 'Expense Management'),
     (15, 'Role Management'),
     (16, 'Accounting'),
+    (17, 'Cashier'),
+    (18, 'Dispatch'),
 ]
 
 class RoleCreateForm(ModelForm):

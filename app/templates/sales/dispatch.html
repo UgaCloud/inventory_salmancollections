@@ -1,0 +1,64 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">Dispatch</h4>
+            <h6>Paid sales whose items are still to be handed over. Check the customer's receipt, hand over the items, then mark the sale dispatched.</h6>
+        </div>
+    </div>
+    {% if waiting_count %}<div class="page-btn"><span class="badge bg-warning text-dark fs-13">{{ waiting_count }} sale{{ waiting_count|pluralize }} still at the cashier</span></div>{% endif %}
+</div>
+
+<div class="card">
+    <div class="card-header"><h5 class="card-title mb-0">Ready to dispatch ({{ ready|length }})</h5></div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table mb-0 align-middle">
+                <thead class="thead-light"><tr><th>Receipt</th><th>Customer</th><th>Items</th><th>Paid</th><th></th></tr></thead>
+                <tbody>
+                {% for sale in ready %}
+                    <tr>
+                        <td><a href="{% url 'sales_detail' sale.pk %}" class="fw-semibold">{{ sale.receipt_no }}</a><small class="d-block text-muted">{{ sale.store.name }}</small></td>
+                        <td>{{ sale.customer.name|default:"Walk-in" }}</td>
+                        <td>
+                            {% for item in sale.items.all %}{% if not item.blend_parent_id and not item.is_cancelled %}
+                            <div>{{ item.quantity|intcomma }} {{ item.unit.name }} &times; {% if item.blend_name %}{{ item.blend_name }}{% else %}{{ item.product.name }}{% endif %}</div>
+                            {% endif %}{% endfor %}
+                        </td>
+                        <td>{{ sale.approved_at|date:"H:i" }}<small class="d-block text-muted">to {{ sale.approved_by.get_full_name|default:sale.approved_by.username }}</small></td>
+                        <td class="text-end">
+                            <form method="post" action="{% url 'sales_mark_dispatched' sale.pk %}" class="m-0" onsubmit="return confirm('Hand over the items of sale #{{ sale.receipt_no }}?');">
+                                {% csrf_token %}
+                                <button type="submit" class="btn btn-sm btn-success text-nowrap">Mark dispatched</button>
+                            </form>
+                        </td>
+                    </tr>
+                {% empty %}
+                    <tr><td colspan="5" class="text-center text-muted py-4">Nothing waiting to be handed over.</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+{% if dispatched_today %}
+<div class="card">
+    <div class="card-header"><h5 class="card-title mb-0">Dispatched today</h5></div>
+    <div class="card-body p-0">
+        <table class="table mb-0">
+            <thead class="thead-light"><tr><th>Receipt</th><th>Customer</th><th>Time</th><th>By</th></tr></thead>
+            <tbody>
+            {% for sale in dispatched_today %}
+                <tr><td><a href="{% url 'sales_detail' sale.pk %}">{{ sale.receipt_no }}</a></td><td>{{ sale.customer.name|default:"Walk-in" }}</td>
+                    <td>{{ sale.dispatched_at|date:"H:i" }}</td><td>{{ sale.dispatched_by.get_full_name|default:sale.dispatched_by.username }}</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+{% endblock %}

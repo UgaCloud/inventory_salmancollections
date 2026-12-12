@@ -42,7 +42,7 @@ class CompanyProfileForm(ModelForm):
 class SalesSettingsForm(ModelForm):
     class Meta:
         model = OrganizationSetting
-        fields = ("enable_blends",)
+        fields = ("enable_blends", "sales_approval")
 
 
 class TaxSettingsForm(ModelForm):

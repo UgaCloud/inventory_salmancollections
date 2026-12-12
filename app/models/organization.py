@@ -32,6 +32,13 @@ class OrganizationSetting(SingletonModel):
         default=False, verbose_name='Sell blends',
         help_text='Sell several products mixed into one bottle at a fixed price '
                   '(e.g. perfume blends). Adds Add Blend to Record Sale and a Blends menu.')
+    # Sales person records, cashier takes the money, then the goods go out
+    # (app/services/sale_flow.py)
+    sales_approval = models.BooleanField(
+        default=False, verbose_name='Cashier approves sales before dispatch',
+        help_text='The sales person records the sale without payment; a cashier receives the money and '
+                  'approves it; only then are the items handed over (marked dispatched). Stock is held '
+                  'from the moment the sale is recorded and goes back if the cashier rejects it.')
     # VAT: selling prices include VAT; it is taken out of each sale at the
     # rate in force when the sale is made (app/services/vat.py)
     vat_registered = models.BooleanField(

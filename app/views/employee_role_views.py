@@ -6,11 +6,13 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from app.models.human_resource import Employee, Role, UserProfile
 from django.contrib.auth.models import User
+from app.services import admin_guard
 
 @login_required
 def employee_manage_roles_view(request, employee_id):
     """Manage roles for a specific employee (RBAC 2.0)"""
     employee = get_object_or_404(Employee, id=employee_id)
+    admin_guard.check_account(request.user, employee.user)
     
     # Get user profile if employee has a user
     profile = None
@@ -22,7 +24,7 @@ def employee_manage_roles_view(request, employee_id):
     
     if request.method == 'POST':
         role_ids = request.POST.getlist('roles')
-        roles = Role.objects.filter(id__in=role_ids, is_active=True)
+        roles = admin_guard.assignable_roles(request.user, Role.objects.filter(id__in=role_ids, is_active=True))
         
         if not employee.user:
             messages.error(request, 'Employee must have a user account to assign roles.')
@@ -46,7 +48,7 @@ def employee_manage_roles_view(request, employee_id):
         return redirect('employee_manage_roles_page', employee_id=employee_id)
     
     # Get all available roles
-    all_roles = Role.objects.filter(is_active=True)
+    all_roles = admin_guard.assignable_roles(request.user, Role.objects.filter(is_active=True))
     current_role_ids = list(profile.roles.values_list('id', flat=True)) if profile else []
     
     context = {

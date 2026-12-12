@@ -226,37 +226,43 @@
                                         <input type="text" id="total-amount" name="total_amount" class="form-control-plaintext fw-bold text-end" value="0" readonly style="background:transparent; border:none; font-size:14px; color:#646B72;" />
                                     </h5>
                                 </li>
-                                <li class="border-bottom d-flex align-items-center">
+                                <li class="border-bottom d-flex align-items-center{% if pay_later %} d-none{% endif %}">
                                     <h4 class="border-end m-0 p-3" style="width: 50%;">Amount Paid</h4>
                                     <h5 class="m-0 p-3" style="width: 50%;">
                                         <input type="number" name="amount_paid" id="amount-paid" class="form-control fw-bold text-end" value="0" min="0" step="1" style="font-size:14px; color:#646B72;" />
                                     </h5>
                                 </li>
-                                <li class="border-bottom d-flex align-items-center">
+                                <li class="border-bottom d-flex align-items-center{% if pay_later %} d-none{% endif %}">
                                     <h4 class="border-end m-0 p-3" style="width: 50%;">Balance</h4>
                                     <h5 class="m-0 p-3" style="width: 50%;">
                                         <input type="text" name="balance" id="balance" class="form-control-plaintext fw-bold text-end" value="0" readonly style="background:transparent; border:none; font-size:14px; color:#646B72;" />
                                     </h5>
                                 </li>
-                                <li class="border-bottom d-flex align-items-center">
+                                <li class="border-bottom d-flex align-items-center{% if pay_later %} d-none{% endif %}">
                                     <h4 class="border-end m-0 p-3" style="width: 50%;">Payment Method</h4>
                                     <h5 class="m-0 p-3" style="width: 50%;">
                                         {{ form.payment_method|as_crispy_field }}
                                     </h5>
                                 </li>
-                                <li class="border-bottom d-flex align-items-center">
+                                <li class="border-bottom d-flex align-items-center{% if pay_later %} d-none{% endif %}">
                                     <h4 class="border-end m-0 p-3" style="width: 50%;">Amount Received</h4>
                                     <h5 class="m-0 p-3" style="width: 50%;">
                                         <input type="number" name="amount_received" id="amount-received" class="form-control fw-bold text-end" value="0" min="0" step="1" style="font-size:14px; color:#646B72;" />
                                     </h5>
                                 </li>
-                                <li class="border-bottom d-flex align-items-center">
+                                <li class="border-bottom d-flex align-items-center{% if pay_later %} d-none{% endif %}">
                                     <h4 class="border-end m-0 p-3" style="width: 50%;">Change</h4>
                                     <h5 class="m-0 p-3" style="width: 50%;">
                                         <input type="text" name="change" id="change" class="form-control-plaintext fw-bold text-end" value="0" readonly style="background:transparent; border:none; font-size:14px; color:#646B72;" />
                                     </h5>
                                 </li>
                             </ul>
+                            {% if pay_later %}
+                            <div class="alert alert-info mt-2 mb-0" id="pay-later-note">
+                                <i class="ti ti-cash me-1"></i>The customer pays at the cashier. The items are
+                                handed over once the cashier has approved the sale.
+                            </div>
+                            {% endif %}
                         </div>
                     </div>
                 </div>
@@ -269,7 +275,7 @@
                     </div>
                     {% endif %}
                     <button type="submit" class="btn btn-primary" id="submit-btn">
-                        <i class="fas fa-save"></i> {% if sale %}Update Sale{% else %}Save Sale{% endif %}
+                        <i class="fas fa-save"></i> {% if sale %}Update Sale{% elif pay_later %}Save and send to cashier{% else %}Save Sale{% endif %}
                     </button>
                     <a href="{% url 'sales_list' %}" class="btn btn-secondary">
                         <i class="fas fa-times"></i> Cancel

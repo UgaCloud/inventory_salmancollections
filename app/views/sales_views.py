@@ -17,23 +17,26 @@ from app.models.customers import *
 from django.core.exceptions import ValidationError
 from app.utils.utils import convert_to_base_units
 from app.services import blends as blend_service
+from app.services import sale_flow
+from app.services.notifications import user_stores
 
 @login_required
 def sales_list_view(request):
     # Get filter parameter - default to False (show active sales)
     show_cancelled = request.GET.get('show_cancelled', 'false') == 'true'
     
-    # Get sales based on filter
-    if show_cancelled:
-        # Show only cancelled sales
-        sales = get_all_sales().filter(is_cancelled=True)
-    else:
-        # Show only active sales (default)
-        sales = get_all_sales().filter(is_cancelled=False)
-    
+    # Sales staff see the sales they recorded; admins and managers see all
+    from app.services.restock import is_manager
+    sees_all = is_manager(request.user)
+    visible = Sales.objects.all() if sees_all else Sales.objects.filter(recorded_by=request.user)
+
+    # Get sales based on filter (get_all_sales() leaves cancelled sales out,
+    # so the Cancelled view must start from all sales)
+    sales = visible.filter(is_cancelled=show_cancelled).order_by('-sale_date', '-created_at')
+
     # Get counts for statistics
-    active_count = Sales.objects.filter(is_cancelled=False).count()
-    cancelled_count = Sales.objects.filter(is_cancelled=True).count()
+    active_count = visible.filter(is_cancelled=False).count()
+    cancelled_count = visible.filter(is_cancelled=True).count()
     
     # Calculate statistics for current view
     total_sales_amount = sales.aggregate(total=Sum('total_amount'))['total'] or 0
@@ -57,6 +60,7 @@ def sales_list_view(request):
         'cancelled_count': cancelled_count,
         'active_count': active_count,
         'is_paginated': paginator.count > 25,
+        'own_sales_only': not sees_all,
     }
 
     return render(request, 'sales/sales_list.html', context)
@@ -73,6 +77,9 @@ def sale_page_context(form, formset, sale=None, blends_json='', credit_refused=F
     """Context for the Record/Edit Sale page (sales/record_sales.html)."""
     from app.models.customers import Customer
     context = {
+        # Payment is taken by the cashier: no payment fields on the page
+        'pay_later': (sale.stage == Sales.AWAITING_PAYMENT) if sale is not None and sale.pk
+                     else sale_flow.approval_on(),
         'form': form,
         'formset': formset,
         'products': sale_products(),
@@ -138,6 +145,11 @@ def record_sales_view(request):
         amount_paid = int(float(request.POST.get('amount_paid', 0)))
         amount_received = int(float(request.POST.get('amount_received', 0)))
         
+        pay_later = sale_flow.approval_on()
+        if pay_later:
+            # The cashier takes the money (app/services/sale_flow.py)
+            amount_paid = amount_received = 0
+
         if form.is_valid() and formset.is_valid() and not blend_errors:
             sale_data = form.save(commit=False)
 
@@ -147,7 +159,8 @@ def record_sales_view(request):
             amount_paid = min(max(amount_paid, 0), total_amount)
             balance = total_amount - amount_paid
 
-            refusal = credit_refusal(request, sale_data.customer, balance)
+            # With the cashier step the credit limit is checked when paying
+            refusal = None if pay_later else credit_refusal(request, sale_data.customer, balance)
             if refusal:
                 messages.error(request, refusal)
                 return render(request, 'sales/record_sales.html',
@@ -172,10 +185,11 @@ def record_sales_view(request):
                         amount_paid=amount_paid,
                         balance=balance,  # This is the key field that determines status
                         amount_received=amount_received,
-                        change=sale_data.change,
-                        payment_method=sale_data.payment_method,
+                        change=0 if pay_later else sale_data.change,
+                        payment_method=None if pay_later else sale_data.payment_method,
                         note=sale_data.note,
                         recorded_by=request.user,
+                        stage=Sales.AWAITING_PAYMENT if pay_later else '',
                     )
                     sale.save()  # Status will be auto-calculated in the save() method
 
@@ -208,6 +222,11 @@ def record_sales_view(request):
                 return render(request, 'sales/record_sales.html',
                               sale_page_context(form, formset, blends_json=blends_json))
 
+            if pay_later:
+                messages.success(request, f"Sale #{sale.receipt_no} saved ({sale.total_amount:,}). "
+                                          "Send the customer to the cashier to pay; the items are "
+                                          "handed over once the cashier approves it.")
+                return redirect('sales_detail', pk=sale.pk)
             messages.success(
                 request,
                 f"Sale #{sale.receipt_no} created successfully "
@@ -327,6 +346,9 @@ def sales_detail_view(request, pk):
                           .prefetch_related('blend_ingredients__product', 'blend_ingredients__unit')),
         'stock_movements': stock_movements,
         'returns': sale.returns.prefetch_related('items__product', 'items__sale_item__unit'),
+        'can_take_payment': sale_flow.can_take_payment(request.user),
+        'can_dispatch': (sale.stage == Sales.READY and sale_flow.can_dispatch(request.user)
+                         and user_stores(request.user).filter(pk=sale.store_id).exists()),
     }
     return render(request, 'sales/sales_detail.html', context)
 
@@ -367,6 +389,10 @@ def sales_update_view(request, pk):
         amount_paid = int(float(request.POST.get('amount_paid', 0) or 0))
         amount_received = request.POST.get('amount_received')
         amount_received = int(float(amount_received)) if amount_received not in (None, '') else None
+        pay_later = sale.stage == Sales.AWAITING_PAYMENT
+        if pay_later:
+            # Still to be paid at the cashier
+            amount_paid, amount_received = 0, 0
         old_customer_id = sale.customer_id
         old_receipt_no = sale.receipt_no
         old_unpaid = sale.balance
@@ -429,7 +455,7 @@ def sales_update_view(request, pk):
                     sale.apply_payment(amount_paid, amount_received)
                     # Credit limit on what the edited sale leaves owing (its
                     # old unpaid part is already in the customer's balance)
-                    if sale.customer_id:
+                    if sale.customer_id and not pay_later:
                         from app.models.customers import Customer
                         customer = Customer.objects.get(pk=sale.customer_id)
                         refusal = credit_refusal(request, customer, sale.balance,

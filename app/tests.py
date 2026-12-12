@@ -3760,9 +3760,11 @@ class DefaultDataTests(TestCase):
         self.assertTrue(PaymentMethod.objects.filter(name='Cash', is_default=True).exists())
         self.assertTrue(PaymentMethod.objects.filter(name='Bank').exists())
         self.assertEqual(set(Role.objects.values_list('name', flat=True)),
-                         {'Admin', 'Manager', 'Accountant', 'Sales', 'Stores'})
+                         {'Admin', 'Manager', 'Accountant', 'Sales', 'Stores', 'Cashier'})
         self.assertEqual(Role.objects.get(name='Admin').group.name, 'Admin')
-        self.assertEqual(len(Role.objects.get(name='Admin').get_module_ids()), 16)
+        self.assertEqual(len(Role.objects.get(name='Admin').get_module_ids()), 18)
+        self.assertIn(18, Role.objects.get(name='Stores').get_module_ids())
+        self.assertEqual(Role.objects.get(name='Cashier').get_module_ids(), [4, 13, 17])
         self.assertEqual(StoreLocation.objects.get(is_default=True).branch.name, 'Main Branch')
 
     def test_load_defaults_adds_only_what_is_missing(self):
@@ -4530,3 +4532,240 @@ class RestockTests(TestCase):
         self.assertRedirects(r, reverse('notifications'), fetch_redirect_response=False)
         from app.models.notifications import StockAlertSnooze
         self.assertEqual(StockAlertSnooze.objects.get(user=cashier).store, self.shop)
+
+
+class SalesApprovalTests(TestCase):
+    """Sales person records, cashier takes payment and approves, then dispatch (app/services/sale_flow.py)."""
+
+    def setUp(self):
+        from app.models.finance import PaymentMethod
+        from app.models.organization import OrganizationSetting
+        config = OrganizationSetting.load()
+        config.sales_approval = True
+        config.save()
+        self.piece = UnitOfMeasure.objects.create(name='Piece', abbreviation='pc')
+        self.p = Product.objects.create(name='Sugar')
+        ProductUnitPrice.objects.create(product=self.p, unit=self.piece, conversion_factor=1, price=1000)
+        self.shop = StoreLocation.objects.create(name='Shop')
+        Inventory.objects.create(product=self.p, store=self.shop, quantity_in_stock=100)
+        InventoryBatch.objects.create(product=self.p, store=self.shop, quantity=100, remaining_quantity=100, unit_cost=500)
+        self.cash = PaymentMethod.objects.create(name='Cash')
+        self.seller = self.user_with('seller', 4)
+        self.cashier = self.user_with('cashier', 4, 17)
+        self.dispatcher = self.user_with('dispatcher', 3, 18)
+
+    def user_with(self, name, *modules):
+        from app.models.human_resource import Role, RoleModule, UserProfile
+        role = Role.objects.create(name=f'role-{name}')
+        for m in modules:
+            RoleModule.objects.create(role=role, module_id=m, module_name=str(m))
+        user = User.objects.create_user(name, f'{name}@example.com', 'pw', first_name=name.title())
+        profile, _ = UserProfile.objects.get_or_create(user=user)
+        profile.roles.add(role)
+        return user
+
+    def stock(self):
+        return Inventory.objects.get(product=self.p, store=self.shop).quantity_in_stock
+
+    def record(self, qty=10, customer=None):
+        data = {'store': self.shop.pk, 'amount_paid': qty * 1000, 'balance': 0, 'amount_received': qty * 1000, 'change': 0,
+                'total_amount': qty * 1000, 'payment_method': self.cash.pk,
+                'items-TOTAL_FORMS': 1, 'items-INITIAL_FORMS': 0, 'items-MIN_NUM_FORMS': 0, 'items-MAX_NUM_FORMS': 1000,
+                'items-0-product': self.p.pk, 'items-0-unit': self.piece.pk, 'items-0-quantity': qty,
+                'items-0-sale_price': 1000}
+        if customer:
+            data['customer'] = customer.pk
+        self.client.force_login(self.seller)
+        r = self.client.post(reverse('record_sale'), data)
+        sale = Sales.objects.latest('pk')
+        self.assertRedirects(r, reverse('sales_detail', args=[sale.pk]), fetch_redirect_response=False)
+        return sale
+
+    def pay(self, sale, paid, received=None, **extra):
+        self.client.force_login(self.cashier)
+        return self.client.post(reverse('sales_take_payment', args=[sale.pk]),
+                                {'payment_method': self.cash.pk, 'amount_paid': paid,
+                                 'amount_received': paid if received is None else received, **extra})
+
+    def test_recorded_unpaid_then_paid_at_the_cashier_then_dispatched(self):
+        from app.models.finance import CashFlow
+        from app.services.notifications import live_alerts
+        self.client.force_login(self.seller)
+        self.assertContains(self.client.get(reverse('record_sale')), 'Save and send to cashier')
+        sale = self.record(10)
+        self.assertEqual((sale.stage, sale.amount_paid, sale.balance, sale.payment_method), ('awaiting_payment', 0, 10000, None))
+        self.assertEqual(self.stock(), 90)                                                # held from recording
+        self.assertNotEqual(self.client.get(reverse('sales_take_payment', args=[sale.pk])).status_code, 200)
+        self.assertIn('sales-awaiting', [a.key for a in live_alerts(self.cashier)])
+        self.assertNotIn('sales-awaiting', [a.key for a in live_alerts(self.seller)])
+
+        r = self.pay(sale, 4000)                                                          # walk-in: in full only
+        self.assertEqual(r.status_code, 200)
+        sale.refresh_from_db()
+        self.assertEqual(sale.stage, 'awaiting_payment')
+        r = self.pay(sale, 10000, received=20000)
+        self.assertRedirects(r, reverse('sales_cashier'), fetch_redirect_response=False)
+        sale.refresh_from_db()
+        self.assertEqual((sale.stage, sale.amount_paid, sale.change, sale.status, sale.approved_by),
+                         ('ready', 10000, 10000, 'FULFILLED', self.cashier))
+        self.assertEqual(sum(c.amount for c in CashFlow.objects.filter(reference=sale.receipt_no)), 10000)
+        self.assertEqual(self.seller.notifications.get().title, f'Sale #{sale.receipt_no} paid: ready to dispatch')
+        self.assertIn('sales-ready', [a.key for a in live_alerts(self.dispatcher)])
+        self.assertNotIn('sales-ready', [a.key for a in live_alerts(self.seller)])        # no Dispatch permission
+
+        self.client.force_login(self.seller)
+        self.assertNotEqual(self.client.post(reverse('sales_mark_dispatched', args=[sale.pk])).status_code, 302)
+        sale.refresh_from_db()
+        self.assertEqual(sale.stage, 'ready')
+        self.client.force_login(self.dispatcher)
+        self.client.post(reverse('sales_mark_dispatched', args=[sale.pk]))
+        sale.refresh_from_db()
+        self.assertEqual((sale.stage, sale.dispatched_by), ('dispatched', self.dispatcher))
+        self.assertEqual(self.stock(), 90)
+
+    def test_dispatch_needs_payment_first_and_rejection_returns_stock(self):
+        sale = self.record(10)
+        self.client.force_login(self.dispatcher)
+        self.client.post(reverse('sales_mark_dispatched', args=[sale.pk]))
+        sale.refresh_from_db()
+        self.assertEqual(sale.stage, 'awaiting_payment')
+        self.pay(sale, 0, action='reject', reason='Customer left')
+        sale.refresh_from_db()
+        self.assertTrue(sale.is_cancelled)
+        self.assertIn('Customer left', sale.cancellation_reason)
+        self.assertEqual(self.stock(), 100)
+
+    def test_named_customer_can_leave_a_balance_within_the_credit_limit(self):
+        from app.models.customers import Customer, Payment
+        customer = Customer.objects.create(name='Jane', credit_limit=6000)
+        sale = self.record(10, customer=customer)                                         # not refused at recording
+        r = self.pay(sale, 3000)                                                          # 7,000 owing: over the limit
+        self.assertContains(r, 'over their credit limit')
+        r = self.pay(sale, 5000)
+        sale.refresh_from_db()
+        customer.refresh_from_db()
+        self.assertEqual((sale.stage, sale.amount_paid, sale.balance), ('ready', 5000, 5000))
+        self.assertEqual(customer.balance, 5000)
+        self.assertEqual(Payment.objects.get(reference=sale.receipt_no).amount, 5000)
+
+    def test_switched_off_sales_are_paid_and_handed_over_at_the_counter(self):
+        from app.models.organization import OrganizationSetting
+        config = OrganizationSetting.load()
+        config.sales_approval = False
+        config.save()
+        self.client.force_login(self.seller)
+        self.client.post(reverse('record_sale'), {
+            'store': self.shop.pk, 'amount_paid': 2000, 'balance': 0, 'amount_received': 2000, 'change': 0, 'total_amount': 2000,
+            'payment_method': self.cash.pk, 'items-TOTAL_FORMS': 1, 'items-INITIAL_FORMS': 0,
+            'items-MIN_NUM_FORMS': 0, 'items-MAX_NUM_FORMS': 1000, 'items-0-product': self.p.pk,
+            'items-0-unit': self.piece.pk, 'items-0-quantity': 2, 'items-0-sale_price': 1000})
+        sale = Sales.objects.get()
+        self.assertEqual((sale.stage, sale.amount_paid, sale.status), ('', 2000, 'FULFILLED'))
+
+    def test_to_dispatch_menu_item_with_the_dispatch_permission(self):
+        from app.models.organization import OrganizationSetting
+        storekeeper = self.user_with('storekeeper', 3, 18)
+        menu = lambda: {i['label']: i for i in self.client.get(reverse('index_page')).context['app_menu']}
+        sale = self.record(2)
+        self.pay(sale, 2000)
+        self.client.force_login(storekeeper)
+        sales_menu = {c['label']: c for c in menu()['Sales']['children']}
+        self.assertEqual(list(sales_menu), ['To Dispatch'])                               # no Sales access otherwise
+        self.assertEqual((sales_menu['To Dispatch']['url_name'], sales_menu['To Dispatch']['badge']), ('sales_dispatch', 1))
+        self.client.force_login(self.seller)                                              # no Dispatch permission
+        self.assertNotIn('To Dispatch', [c['label'] for c in menu()['Sales']['children']])
+        self.client.force_login(storekeeper)
+        config = OrganizationSetting.load()
+        config.sales_approval = False
+        config.save()
+        self.assertNotIn('Sales', menu())
+
+    def test_sales_list_shows_sales_staff_their_own_sales(self):
+        from app.models.human_resource import Role, RoleModule
+        mine = self.record(1)
+        other = self.user_with('other', 4)
+        theirs = Sales.objects.create(store=self.shop, recorded_by=other, total_amount=1000, balance=1000)
+        gone = Sales.objects.create(store=self.shop, recorded_by=self.seller, total_amount=1000, balance=1000)
+        gone.cancel_sale(self.seller, 'mistake')
+        self.client.force_login(self.seller)
+        listed = lambda **q: [s.pk for s in self.client.get(reverse('sales_list'), q).context['sales']]
+        self.assertEqual(listed(), [mine.pk])
+        self.assertEqual(listed(show_cancelled='true'), [gone.pk])                        # was always empty
+        manager = self.user_with('manager', 4)
+        manager.profile.roles.add(Role.objects.create(name='Manager'))
+        self.client.force_login(manager)
+        self.assertEqual(set(listed()), {mine.pk, theirs.pk})
+
+
+class UserManagementAccessTests(TestCase):
+    """User and role management: admins and managers only, whatever the role's modules say."""
+
+    def user_with(self, name, modules, role_name=None, superuser_role=False):
+        from app.models.human_resource import Role, RoleModule, UserProfile
+        role = Role.objects.create(name=role_name or f'role-{name}', is_superuser=superuser_role)
+        for m in modules:
+            RoleModule.objects.get_or_create(role=role, module_id=m, defaults={'module_name': str(m)})
+        user = User.objects.create_user(name, f'{name}@example.com', 'pw')
+        profile, _ = UserProfile.objects.get_or_create(user=user)
+        profile.roles.add(role)
+        return user
+
+    def can_open(self, user):
+        self.client.force_login(user)
+        pages = [self.client.get(reverse(n)).status_code for n in ('users_list_page', 'roles_list_page')]
+        menu = [i['label'] for i in self.client.get(reverse('index_page')).context['app_menu']]
+        return pages, 'User Management' in menu
+
+    def test_only_admins_and_managers(self):
+        clerk = self.user_with('clerk', [1, 4, 7, 15])                  # ticked, but not a manager
+        self.assertEqual(self.can_open(clerk), ([403, 403], False))
+        manager = self.user_with('manager', [1, 2, 3], role_name='Manager')  # not ticked, but a manager
+        self.assertEqual(self.can_open(manager), ([200, 200], True))
+        admin = self.user_with('admin', [1], role_name='Admin', superuser_role=True)
+        self.assertEqual(self.can_open(admin), ([200, 200], True))
+
+    def test_managers_cannot_make_admins_or_touch_admin_accounts(self):
+        from app.models.human_resource import Role
+        manager = self.user_with('manager', [1], role_name='Manager')
+        admin = self.user_with('admin', [1], role_name='Admin', superuser_role=True)
+        clerk = self.user_with('clerk', [1, 4])
+        admin_role, sales_role = Role.objects.get(name='Admin'), Role.objects.get(name='role-clerk')
+        self.client.force_login(manager)
+
+        # The Admin role: not given, edited, deleted, nor offered
+        r = self.client.post(reverse('role_assign_to_user_page', args=[admin_role.pk, manager.pk]))
+        self.assertEqual(r.status_code, 403)
+        self.client.post(reverse('role_bulk_assign_page', args=[admin_role.pk]), {'user_ids': [manager.pk]})
+        self.assertFalse(manager.profile.roles.filter(is_superuser=True).exists())
+        self.assertEqual(self.client.get(reverse('role_edit_page', args=[admin_role.pk])).status_code, 403)
+        self.assertEqual(self.client.get(reverse('role_delete_page', args=[admin_role.pk])).status_code, 403)
+        form = self.client.get(reverse('user_assign_role_page', args=[clerk.pk])).context['form']
+        self.assertNotIn(admin_role, form.fields['roles'].queryset)
+        self.client.post(reverse('user_assign_role_page', args=[manager.pk]), {'roles': [admin_role.pk]})
+        manager.refresh_from_db()
+        self.assertFalse(manager.is_superuser or manager.profile.roles.filter(is_superuser=True).exists())
+
+        # No new or edited role becomes an admin role
+        self.client.post(reverse('role_create_page'), {'name': 'Sneaky', 'is_active': 'on', 'is_superuser': 'on'})
+        self.assertFalse(Role.objects.get(name='Sneaky').is_superuser)
+        self.client.post(reverse('role_edit_page', args=[sales_role.pk]),
+                         {'name': sales_role.name, 'is_active': 'on', 'is_superuser': 'on'})
+        sales_role.refresh_from_db()
+        self.assertFalse(sales_role.is_superuser)
+
+        # Admin accounts are left alone
+        for name in ('user_edit_page', 'user_delete_page', 'user_assign_role_page'):
+            self.assertEqual(self.client.get(reverse(name, args=[admin.pk])).status_code, 403, name)
+        self.client.post(reverse('user_delete_page', args=[admin.pk]), {'action': 'deactivate'})
+        admin.refresh_from_db()
+        self.assertTrue(admin.is_active)
+
+        # Ordinary users and roles: managers still manage them
+        self.assertEqual(self.client.get(reverse('user_edit_page', args=[clerk.pk])).status_code, 200)
+        self.client.post(reverse('role_assign_to_user_page', args=[sales_role.pk, manager.pk]))
+        self.assertTrue(manager.profile.roles.filter(pk=sales_role.pk).exists())
+
+        # Admins can do all of it
+        self.client.force_login(admin)
+        self.client.post(reverse('role_assign_to_user_page', args=[admin_role.pk, clerk.pk]))
+        self.assertTrue(clerk.profile.roles.filter(pk=admin_role.pk).exists())

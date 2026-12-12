@@ -241,6 +241,24 @@ def live_alerts(user):
         alerts += customer_alerts(user, stores, config.alert_overdue_days)
     if config.alert_unpriced:
         alerts += product_alerts(user)
+    if config.sales_approval:
+        alerts += sale_flow_alerts(user, stores)
+    return alerts
+
+
+def sale_flow_alerts(user, stores):
+    """Cashier approval: sales to take payment for (cashiers) and to hand over (dispatch staff)."""
+    from app.services import sale_flow
+    alerts = []
+    if sale_flow.can_take_payment(user):
+        n = sale_flow.awaiting(stores).count()
+        if n:
+            alerts.append(Alert('sales-awaiting', 'Sales', 'warning', 'Customers to pay',
+                                f'{_plural(n, "sale")} waiting at the cashier.', reverse('sales_cashier'), n))
+    n = sale_flow.ready(stores).count() if sale_flow.can_dispatch(user) else 0
+    if n:
+        alerts.append(Alert('sales-ready', 'Sales', 'info', 'Items to hand over',
+                            f'{_plural(n, "paid sale")} ready to dispatch.', reverse('sales_dispatch'), n))
     return alerts
 
 

@@ -520,6 +520,24 @@
     }
   },
   {
+    "model": "app.rolemodule",
+    "pk": 45,
+    "fields": {
+      "role": 1,
+      "module_id": 17,
+      "module_name": "Cashier"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 46,
+    "fields": {
+      "role": 1,
+      "module_id": 18,
+      "module_name": "Dispatch"
+    }
+  },
+  {
     "model": "auth.group",
     "pk": 2,
     "fields": {
@@ -833,6 +851,85 @@
       "role": 5,
       "module_id": 12,
       "module_name": "Supplier Management"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 48,
+    "fields": {
+      "role": 5,
+      "module_id": 18,
+      "module_name": "Dispatch"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 41,
+    "fields": {
+      "role": 2,
+      "module_id": 17,
+      "module_name": "Cashier"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 47,
+    "fields": {
+      "role": 2,
+      "module_id": 18,
+      "module_name": "Dispatch"
+    }
+  },
+  {
+    "model": "auth.group",
+    "pk": 6,
+    "fields": {
+      "name": "Cashier",
+      "permissions": []
+    }
+  },
+  {
+    "model": "app.role",
+    "pk": 6,
+    "fields": {
+      "name": "Cashier",
+      "description": "Receives payment for sales and approves them for dispatch",
+      "is_staff": false,
+      "is_active": true,
+      "is_superuser": false,
+      "department": null,
+      "designation": null,
+      "group": 6,
+      "is_system_role": true,
+      "created": "2026-01-01T00:00:00Z",
+      "updated": "2026-01-01T00:00:00Z"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 42,
+    "fields": {
+      "role": 6,
+      "module_id": 4,
+      "module_name": "Sales"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 43,
+    "fields": {
+      "role": 6,
+      "module_id": 13,
+      "module_name": "Customer Management"
+    }
+  },
+  {
+    "model": "app.rolemodule",
+    "pk": 44,
+    "fields": {
+      "role": 6,
+      "module_id": 17,
+      "module_name": "Cashier"
     }
   }
 ]

@@ -15,10 +15,12 @@ class Notification(models.Model):
     TRANSFER = 'transfer'
     ADJUSTMENT = 'adjustment'
     STOCK = 'stock'
+    SALE = 'sale'
     KIND_CHOICES = [
         (TRANSFER, 'Transfers'),
         (ADJUSTMENT, 'Stock adjustments'),
         (STOCK, 'Low stock'),
+        (SALE, 'Sales'),
     ]
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='notifications')

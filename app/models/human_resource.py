@@ -80,6 +80,10 @@ class Employee(models.Model):
         return self.user.last_name if self.user else None
 
 # Role System Models (Integrated with your Employee system)
+# Modules are numbered 1..MODULE_COUNT (names: get_module_name_by_id)
+MODULE_COUNT = 18
+
+
 class Role(models.Model):
     """Application Role backed by Django Group for permissions."""
     name = models.CharField(max_length=150, unique=True)
@@ -147,17 +151,17 @@ class Role(models.Model):
         super().save(*args, **kwargs)
         
         # SECTION 1: Superuser auto-module assignment
-        # If is_superuser=True and role has PK, auto-assign ALL modules (1-16)
+        # If is_superuser=True and role has PK, auto-assign ALL modules
         if self.is_superuser and self.pk:
             # Check if we need to assign all modules
             current_modules = set(self.get_module_ids())
-            all_modules = set(range(1, 17))
+            all_modules = set(range(1, MODULE_COUNT + 1))
             
             # Only update if not all modules are already assigned (avoid recursion)
             if current_modules != all_modules:
                 # Use set_modules which will trigger update_all_users
                 self.set_modules(list(all_modules))
-                print(f"Auto-assigned all modules (1-16) to superuser role: {self.name}")
+                print(f"Auto-assigned all modules to superuser role: {self.name}")
 
     def _sync_permissions_to_group(self):
         """Sync Django permissions to the associated group if this role has superuser status"""
@@ -496,14 +500,14 @@ class UserProfile(models.Model):
         """
         RBAC 2.0: Compute effective modules from all assigned roles.
         Returns union of all modules from all roles.
-        If any role is superuser, returns ALL modules (1-16).
+        If any role is superuser, returns ALL modules.
         """
         if not self.pk:
             return []
         
         # Check if any role is superuser
         if self.roles.filter(is_superuser=True).exists():
-            return list(range(1, 17))  # All modules
+            return list(range(1, MODULE_COUNT + 1))  # All modules
         
         # Union of all modules from all roles
         all_module_ids = set()
@@ -570,6 +574,8 @@ def get_module_name_by_id(module_id):
         14: 'Expense Management',
         15: 'Role Management',
         16: 'Accounting',
+        17: 'Cashier',
+        18: 'Dispatch',
     }
     return module_map.get(module_id, f'Module {module_id}')
 
@@ -601,7 +607,7 @@ def initialize_system_roles():
             'is_active': True,
             'is_superuser': True,
             'is_system_role': True,
-            'modules': list(range(1, 17))  # All modules
+            'modules': list(range(1, MODULE_COUNT + 1))  # All modules
         },
         {
             'name': 'Manager',
@@ -610,7 +616,7 @@ def initialize_system_roles():
             'is_active': True,
             'is_superuser': False,
             'is_system_role': False,
-            'modules': [1, 2, 3, 4, 5, 6, 8, 10, 11, 12, 13, 14]  # Most modules except user/role management
+            'modules': [1, 2, 3, 4, 5, 6, 8, 10, 11, 12, 13, 14, 17, 18]  # Most modules except user/role management
         },
         {
             'name': 'Staff',

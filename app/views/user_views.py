@@ -12,6 +12,7 @@ from django.conf import settings
 from app.models.human_resource import UserProfile, Role, Employee
 from app.forms.user_forms import UserCreateForm, UserEditForm, RoleAssignmentForm
 from datetime import date
+from app.services import admin_guard
 
 @login_required
 def users_list_view(request):
@@ -73,7 +74,7 @@ def users_list_view(request):
 def user_create_view(request):
     """Create a new user with optional employee creation"""
     if request.method == 'POST':
-        form = UserCreateForm(request.POST)
+        form = admin_guard.limit_role_choices(UserCreateForm(request.POST), request.user)
         if form.is_valid():
             # Generate default password
             default_password = get_random_string(length=12)
@@ -172,7 +173,7 @@ System Administrator''',
         else:
             messages.error(request, 'Please correct the errors below.')
     else:
-        form = UserCreateForm()
+        form = admin_guard.limit_role_choices(UserCreateForm(), request.user)
     
     context = {
         'form': form,
@@ -184,9 +185,10 @@ System Administrator''',
 def user_edit_view(request, user_id):
     """Edit an existing user"""
     user = get_object_or_404(User, id=user_id)
+    admin_guard.check_account(request.user, user)
     
     if request.method == 'POST':
-        form = UserEditForm(request.POST, instance=user)
+        form = admin_guard.limit_role_choices(UserEditForm(request.POST, instance=user), request.user)
         if form.is_valid():
             # Update role assignment (RBAC 2.0: multiple roles)
             roles = form.cleaned_data.get('roles', [])
@@ -208,7 +210,7 @@ def user_edit_view(request, user_id):
         else:
             messages.error(request, 'Please correct the errors below.')
     else:
-        form = UserEditForm(instance=user)
+        form = admin_guard.limit_role_choices(UserEditForm(instance=user), request.user)
     
     context = {
         'form': form,
@@ -237,6 +239,7 @@ def user_detail_view(request, user_id):
 def user_delete_view(request, user_id):
     """Delete or deactivate a user"""
     user = get_object_or_404(User, id=user_id)
+    admin_guard.check_account(request.user, user)
     
     # Prevent deleting yourself
     if user == request.user:
@@ -269,9 +272,10 @@ def user_delete_view(request, user_id):
 def user_assign_role_view(request, user_id):
     """Assign roles to a user (RBAC 2.0: supports multiple roles)"""
     user = get_object_or_404(User, id=user_id)
+    admin_guard.check_account(request.user, user)
     
     if request.method == 'POST':
-        form = RoleAssignmentForm(request.POST, user=user)
+        form = admin_guard.limit_role_choices(RoleAssignmentForm(request.POST, user=user), request.user)
         if form.is_valid():
             roles = form.cleaned_data['roles']
             
@@ -291,7 +295,7 @@ def user_assign_role_view(request, user_id):
         else:
             messages.error(request, 'Please correct the errors below.')
     else:
-        form = RoleAssignmentForm(user=user)
+        form = admin_guard.limit_role_choices(RoleAssignmentForm(user=user), request.user)
     
     context = {
         'form': form,
@@ -304,6 +308,7 @@ def user_assign_role_view(request, user_id):
 def user_unassign_role_view(request, user_id, role_id=None):
     """Unassign role(s) from a user (RBAC 2.0)"""
     user = get_object_or_404(User, id=user_id)
+    admin_guard.check_account(request.user, user)
     
     try:
         profile = user.profile

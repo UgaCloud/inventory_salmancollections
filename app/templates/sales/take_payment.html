@@ -1,0 +1,110 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">Take Payment: #{{ sale.receipt_no }}</h4>
+            <h6>{{ sale.customer.name|default:"Walk-in customer" }} &middot; {{ sale.store.name }} &middot; recorded by {{ sale.recorded_by.get_full_name|default:sale.recorded_by.username }} at {{ sale.created_at|date:"H:i" }}</h6>
+        </div>
+    </div>
+    <div class="page-btn"><a href="{% url 'sales_cashier' %}" class="btn btn-secondary">Back to Cashier</a></div>
+</div>
+
+<div class="row">
+    <div class="col-lg-7">
+        <div class="card">
+            <div class="card-header"><h5 class="card-title mb-0">Items</h5></div>
+            <div class="card-body p-0">
+                <table class="table mb-0">
+                    <thead class="thead-light"><tr><th>Product</th><th class="text-end">Quantity</th><th class="text-end">Price</th><th class="text-end">Amount</th></tr></thead>
+                    <tbody>
+                    {% for item in items %}
+                        <tr {% if item.is_cancelled %}class="text-decoration-line-through text-muted"{% endif %}>
+                            <td>{% if item.blend_name %}<span class="badge bg-primary me-1">Blend</span>{{ item.blend_name }}{% else %}{{ item.product.name }}{% endif %}</td>
+                            <td class="text-end">{{ item.quantity|intcomma }} {{ item.unit.name }}</td>
+                            <td class="text-end">{{ item.sale_price|intcomma }}</td>
+                            <td class="text-end">{{ item.amount|intcomma }}</td>
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                    <tfoot><tr><th colspan="3" class="text-end">Total</th><th class="text-end" style="font-size: 1.1rem;">{{ sale.total_amount|intcomma }}</th></tr></tfoot>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-5">
+        {% if sale.is_cancelled %}
+        <div class="alert alert-danger">This sale was cancelled{% if sale.cancellation_reason %}: {{ sale.cancellation_reason }}{% endif %}.</div>
+        {% elif sale.stage != 'awaiting_payment' %}
+        <div class="alert alert-info">This sale is no longer waiting for payment ({% include 'sales/_stage_badge.html' %}).</div>
+        {% else %}
+        <div class="card">
+            <div class="card-header"><h5 class="card-title mb-0">Payment</h5></div>
+            <div class="card-body">
+                <form method="post" id="pay-form">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="approve">
+                    <div class="mb-3">
+                        <label class="form-label">Payment method</label>
+                        <select name="payment_method" class="form-select" data-no-search required>
+                            <option value="">Choose...</option>
+                            {% for m in methods %}<option value="{{ m.pk }}" {% if posted and posted.payment_method == m.pk|stringformat:"s" %}selected{% endif %}>{{ m.name }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Amount paid</label>
+                        <input type="number" min="0" step="1" name="amount_paid" id="pay-paid" class="form-control fw-bold text-end" value="{% if posted %}{{ posted.amount_paid }}{% else %}{{ sale.total_amount }}{% endif %}">
+                        {% if sale.customer %}<small class="text-muted">Less than {{ sale.total_amount|intcomma }} leaves the rest on {{ sale.customer.name }}'s account{% if sale.customer.credit_limit is not None %} (credit limit {{ sale.customer.credit_limit|intcomma }}, owes {{ sale.customer.balance|intcomma }} including this sale){% endif %}.</small>
+                        {% else %}<small class="text-muted">A walk-in customer pays the full amount.</small>{% endif %}
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Cash received</label>
+                        <input type="number" min="0" step="1" name="amount_received" id="pay-received" class="form-control text-end" value="{% if posted %}{{ posted.amount_received }}{% else %}{{ sale.total_amount }}{% endif %}">
+                    </div>
+                    <div class="d-flex justify-content-between mb-3"><span>Change</span><strong id="pay-change">0</strong></div>
+                    <div class="d-flex justify-content-between mb-3"><span>Left on account</span><strong id="pay-balance">0</strong></div>
+                    {% if credit_refused == 'admin' %}
+                    <div class="form-check mb-3">
+                        <input class="form-check-input" type="checkbox" name="override_credit_limit" id="override-credit" value="1">
+                        <label class="form-check-label text-danger" for="override-credit">Allow over the credit limit</label>
+                    </div>
+                    {% endif %}
+                    <button type="submit" class="btn btn-success w-100">Payment received: approve for dispatch</button>
+                </form>
+            </div>
+        </div>
+        <div class="card">
+            <div class="card-body">
+                <form method="post" class="d-flex gap-2" onsubmit="return confirm('Reject sale #{{ sale.receipt_no }}? It will be cancelled and its items put back in stock.');">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="reject">
+                    <input type="text" name="reason" class="form-control" placeholder="Reason, e.g. customer left without paying" required>
+                    <button type="submit" class="btn btn-outline-danger text-nowrap">Reject sale</button>
+                </form>
+            </div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<script>
+(function () {
+    const total = {{ sale.total_amount|default:0 }};
+    const paid = document.getElementById('pay-paid'), received = document.getElementById('pay-received');
+    if (!paid) return;
+    const fmt = n => Math.max(0, Math.round(n)).toLocaleString();
+    function update() {
+        const p = Math.min(parseFloat(paid.value) || 0, total), r = parseFloat(received.value) || 0;
+        document.getElementById('pay-change').textContent = fmt(r - p);
+        document.getElementById('pay-balance').textContent = fmt(total - p);
+    }
+    let receivedTouched = false;
+    received.addEventListener('input', () => { receivedTouched = true; update(); });
+    paid.addEventListener('input', () => { if (!receivedTouched) received.value = paid.value; update(); });
+    update();
+})();
+</script>
+{% endblock %}

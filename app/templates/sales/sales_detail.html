@@ -15,6 +15,16 @@
         <ul class="table-top-head">
            
            {% if not sale.is_cancelled %}
+                {% if sale.stage == 'awaiting_payment' and can_take_payment %}
+                <li><a href="{% url 'sales_take_payment' sale.pk %}" class="btn btn-success btn-text">Take payment <i class="ti ti-cash ms-1"></i></a></li>
+                {% elif sale.stage == 'ready' and can_dispatch %}
+                <li>
+                    <form method="post" action="{% url 'sales_mark_dispatched' sale.pk %}" class="m-0" onsubmit="return confirm('Hand over the items of sale #{{ sale.receipt_no }}?');">
+                        {% csrf_token %}<input type="hidden" name="next" value="detail">
+                        <button type="submit" class="btn btn-success">Mark dispatched <i class="ti ti-truck-delivery ms-1"></i></button>
+                    </form>
+                </li>
+                {% endif %}
                 <li>
                     <button type="submit" class="btn btn-primary">Print <i class="ti ti-print"></i></button>
                 </li>
@@ -116,6 +126,16 @@
                                     {% endif %}
                                 </h6>
                             </li>
+                            {% if sale.stage %}
+                            <li>
+                                <h4>Cashier &amp; dispatch</h4>
+                                <h6>
+                                    {% include 'sales/_stage_badge.html' %}
+                                    {% if sale.approved_by %}<small class="d-block text-muted">Paid to {{ sale.approved_by }} {{ sale.approved_at|date:"d M Y H:i" }}</small>{% endif %}
+                                    {% if sale.dispatched_by %}<small class="d-block text-muted">Handed over by {{ sale.dispatched_by }} {{ sale.dispatched_at|date:"d M Y H:i" }}</small>{% endif %}
+                                </h6>
+                            </li>
+                            {% endif %}
                         </ul>
                     </div>
                 </div>

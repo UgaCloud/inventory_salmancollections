@@ -9,9 +9,9 @@ Expects `items` (list of dicts with keys: label, url_name, icon, children).
         {% with has_children=child_items|length %}
         <li class="{% if has_children %}submenu{% endif %}">
             {% if item.url_name %}
-                <a href="{% url item.url_name %}">
+                <a href="{% url item.url_name %}"{% if not is_child and not has_children %} style="font-size: 14px;"{% endif %}>
                     {% if item.icon %}<i class="{{ item.icon }}"></i>{% endif %}
-                    <span> {{ item.label }} </span>{% if has_children %} <span class="menu-arrow"></span>{% endif %}
+                    <span> {{ item.label }} </span>{% if item.badge %} <span class="badge rounded-pill bg-danger ms-1">{{ item.badge }}</span>{% endif %}{% if has_children %} <span class="menu-arrow"></span>{% endif %}
                 </a>
             {% else %}
                 <a href="javascript:void(0);">

@@ -10,7 +10,7 @@
         <div class="add-item d-flex">
             <div class="page-title">
                 <h4 class="fw-bold">Sales List</h4>
-                <h6>Manage Sales</h6>
+                <h6>{% if own_sales_only %}The sales you recorded{% else %}Manage Sales{% endif %}</h6>
             </div>
         </div>	
         
@@ -149,6 +149,7 @@
                                         {% else %}bg-secondary{% endif %}">
                                         {{ sale.get_status_display }}
                                     </span>
+                                    {% if sale.stage %}<div class="mt-1">{% include 'sales/_stage_badge.html' %}</div>{% endif %}
                                     {% endif %}
                                 </td>
                                 <td>{{ sale.recorded_by.get_full_name|default:sale.recorded_by.username }}</td>

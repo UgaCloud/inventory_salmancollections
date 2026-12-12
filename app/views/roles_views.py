@@ -6,6 +6,7 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_http_methods
 from app.models.human_resource import Role, RoleModule, RoleDeletionLog, UserProfile
 from app.forms.role_forms import RoleCreateForm, RoleEditForm, RoleDeleteForm
+from app.services import admin_guard
 
 from app.models.human_resource import get_module_name_by_id
 from app.utils.dashboard_assignment import get_dashboards_for_modules
@@ -53,7 +54,7 @@ def roles_list_view(request):
 def role_create_view(request):
     """Create a new role"""
     if request.method == 'POST':
-        form = RoleCreateForm(request.POST)
+        form = admin_guard.lock_superuser_flag(RoleCreateForm(request.POST), request.user)
         if form.is_valid():
             role = form.save()
             messages.success(request, f'Role "{role.name}" has been created successfully.')
@@ -61,7 +62,7 @@ def role_create_view(request):
         else:
             messages.error(request, 'Please correct the errors below.')
     else:
-        form = RoleCreateForm()
+        form = admin_guard.lock_superuser_flag(RoleCreateForm(), request.user)
     
     context = {
         'form': form,
@@ -74,9 +75,10 @@ def role_create_view(request):
 def role_edit_view(request, role_id):
     """Edit an existing role"""
     role = get_object_or_404(Role, id=role_id)
+    admin_guard.check_role(request.user, role)
     
     if request.method == 'POST':
-        form = RoleEditForm(request.POST, instance=role)
+        form = admin_guard.lock_superuser_flag(RoleEditForm(request.POST, instance=role), request.user)
         if form.is_valid():
             role = form.save()
             messages.success(request, f'Role "{role.name}" has been updated successfully.')
@@ -84,7 +86,7 @@ def role_edit_view(request, role_id):
         else:
             messages.error(request, 'Please correct the errors below.')
     else:
-        form = RoleEditForm(instance=role)
+        form = admin_guard.lock_superuser_flag(RoleEditForm(instance=role), request.user)
     
     context = {
         'form': form,
@@ -122,6 +124,7 @@ def role_detail_view(request, role_id):
 def role_delete_view(request, role_id):
     """Delete a role with validation"""
     role = get_object_or_404(Role, id=role_id)
+    admin_guard.check_role(request.user, role)
     
     # Check if role can be deleted (RBAC 2.0: check M2M)
     user_count = role.assigned_profiles.count()
@@ -159,6 +162,8 @@ def role_assign_to_user_view(request, role_id, user_id):
     """Assign a role to a user (RBAC 2.0: adds to M2M)"""
     role = get_object_or_404(Role, id=role_id)
     user = get_object_or_404(request.user.__class__, id=user_id)
+    admin_guard.check_role(request.user, role)
+    admin_guard.check_account(request.user, user)
     
     # Get or create user profile
     profile, created = UserProfile.objects.get_or_create(user=user)
@@ -190,6 +195,8 @@ def role_unassign_from_user_view(request, role_id, user_id):
     """Unassign a role from a user (RBAC 2.0: removes from M2M)"""
     role = get_object_or_404(Role, id=role_id)
     user = get_object_or_404(request.user.__class__, id=user_id)
+    admin_guard.check_role(request.user, role)
+    admin_guard.check_account(request.user, user)
     
     try:
         profile = UserProfile.objects.get(user=user)
@@ -219,7 +226,9 @@ def role_unassign_from_user_view(request, role_id, user_id):
 def role_bulk_assign_view(request, role_id):
     """Bulk assign a role to multiple users (RBAC 2.0)"""
     role = get_object_or_404(Role, id=role_id)
+    admin_guard.check_role(request.user, role)
     from django.contrib.auth.models import User
+    from app.services.daily_cash import is_admin_user
     
     if request.method == 'POST':
         user_ids = request.POST.getlist('user_ids')
@@ -230,6 +239,9 @@ def role_bulk_assign_view(request, role_id):
         users = User.objects.filter(id__in=user_ids)
         assigned_count = 0
         
+        # Managers cannot change admins' roles (app/services/admin_guard.py)
+        if not is_admin_user(request.user):
+            users = [u for u in users if not is_admin_user(u)]
         for user in users:
             profile, created = UserProfile.objects.get_or_create(user=user)
             if role not in profile.roles.all():

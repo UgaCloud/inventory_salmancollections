@@ -1,0 +1,69 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">Cashier</h4>
+            <h6>Sales waiting for the customer to pay. Approve a sale once the money is received; the items are then handed over.</h6>
+        </div>
+    </div>
+    {% if can_dispatch %}<div class="page-btn"><a href="{% url 'sales_dispatch' %}" class="btn btn-outline-primary">To dispatch</a></div>{% endif %}
+</div>
+
+{% if not approval_on %}
+<div class="alert alert-secondary">The cashier step is switched off in Settings &rarr; Sales, so new sales are paid at the counter. Sales already waiting are listed here.</div>
+{% endif %}
+
+<div class="card">
+    <div class="card-header"><h5 class="card-title mb-0">Awaiting payment ({{ waiting|length }})</h5></div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table mb-0 align-middle">
+                <thead class="thead-light"><tr><th>Receipt</th><th>Customer</th><th>Store</th><th>Recorded by</th><th>Waiting since</th><th class="text-end">Amount</th><th></th></tr></thead>
+                <tbody>
+                {% for sale in waiting %}
+                    <tr>
+                        <td><a href="{% url 'sales_detail' sale.pk %}" class="fw-semibold">{{ sale.receipt_no }}</a></td>
+                        <td>{{ sale.customer.name|default:"Walk-in" }}</td>
+                        <td>{{ sale.store.name }}</td>
+                        <td>{{ sale.recorded_by.get_full_name|default:sale.recorded_by.username }}</td>
+                        <td>{{ sale.created_at|date:"H:i" }} <small class="text-muted">({{ sale.created_at|timesince }} ago)</small></td>
+                        <td class="text-end fw-bold">{{ sale.total_amount|intcomma }}</td>
+                        <td class="text-end"><a href="{% url 'sales_take_payment' sale.pk %}" class="btn btn-sm btn-success">Take payment</a></td>
+                    </tr>
+                {% empty %}
+                    <tr><td colspan="7" class="text-center text-muted py-4">No sales waiting for payment.</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+{% if approved_today %}
+<div class="card">
+    <div class="card-header"><h5 class="card-title mb-0">You approved today</h5></div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table mb-0 align-middle">
+                <thead class="thead-light"><tr><th>Receipt</th><th>Customer</th><th>Time</th><th class="text-end">Received</th><th class="text-end">On account</th><th>Stage</th></tr></thead>
+                <tbody>
+                {% for sale in approved_today %}
+                    <tr>
+                        <td><a href="{% url 'sales_detail' sale.pk %}">{{ sale.receipt_no }}</a></td>
+                        <td>{{ sale.customer.name|default:"Walk-in" }}</td>
+                        <td>{{ sale.approved_at|date:"H:i" }}</td>
+                        <td class="text-end">{{ sale.amount_paid|intcomma }}</td>
+                        <td class="text-end">{% if sale.balance %}{{ sale.balance|intcomma }}{% else %}&mdash;{% endif %}</td>
+                        <td>{% if sale.is_cancelled %}<span class="badge bg-danger">Cancelled</span>{% else %}{% include 'sales/_stage_badge.html' %}{% endif %}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endif %}
+{% endblock %}

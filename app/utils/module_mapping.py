@@ -98,6 +98,11 @@ MENU_MODULE_MAP = {
     'sales_update_view': 4,
     'sales_delete_view': 4,
     'cancel_sale': 4,
+    # Cashier approval and handing the items over
+    'sales_cashier': 17,
+    'sales_take_payment': 17,
+    'sales_dispatch': 18,
+    'sales_mark_dispatched': 18,
     'sales_return_list': 4,
     'sales_return_create': 4,
     'sales_return_delete': 4,
@@ -272,6 +277,11 @@ def get_module_name(module_id):
     """Get module name by ID"""
     return get_module_name_by_id(module_id)
 
+# User Management (7) and Role Management (15): admins and managers only,
+# whatever modules a role has ticked
+ADMIN_AND_MANAGER_MODULES = {7, 15}
+
+
 def user_has_module_access(user, module_id):
     """Check if user has access to a specific module (RBAC 2.0: uses effective_modules)"""
     if not user.is_authenticated:
@@ -280,6 +290,10 @@ def user_has_module_access(user, module_id):
     # Superusers have access to everything
     if user.is_superuser:
         return True
+
+    if module_id in ADMIN_AND_MANAGER_MODULES:
+        from app.services.restock import is_manager
+        return is_manager(user)
     
     try:
         profile = user.profile

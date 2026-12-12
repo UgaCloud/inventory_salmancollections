@@ -34,6 +34,7 @@ from app.views import price_list_views
 from app.views import stock_level_views
 from app.views import notification_views
 from app.views import restock_views
+from app.views import sale_flow_views
 from app.views import stock_adjustments
 from .views.roles_views import *
 from .views.user_views import *
@@ -291,6 +292,10 @@ urlpatterns = [
     path('products/unit-prices/bulk-add/', bulk_add_product_unit_prices_view, name='bulk_add_product_unit_prices'),
     path('products/prices/', price_list_views.price_list_view, name='price_list'),
     path('stock-levels/', stock_level_views.stock_levels_view, name='stock_levels'),
+    path('sales/cashier/', sale_flow_views.cashier_view, name='sales_cashier'),
+    path('sales/<int:pk>/take-payment/', sale_flow_views.take_payment_view, name='sales_take_payment'),
+    path('sales/dispatch/', sale_flow_views.dispatch_list_view, name='sales_dispatch'),
+    path('sales/<int:pk>/dispatch/', sale_flow_views.dispatch_view, name='sales_mark_dispatched'),
     path('stock/reorder/', restock_views.reorder_view, name='restock_reorder'),
     path('stock/request-restock/', restock_views.request_view, name='restock_request'),
     path('stock/restock/snooze/', restock_views.snooze_view, name='restock_snooze'),

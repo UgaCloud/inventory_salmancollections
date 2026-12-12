@@ -105,6 +105,10 @@ def app_menu(request):
             'children': [
                 {'label': 'Record Sale', 'url_name': 'record_sale'},
                 {'label': 'Sales List', 'url_name': 'sales_list'},
+                {'label': 'Cashier', 'url_name': 'sales_cashier', 'feature': 'sales_approval'},
+                # Dispatch permission (stores staff may have it without Sales)
+                {'label': 'To Dispatch', 'url_name': 'sales_dispatch', 'feature': 'sales_approval',
+                 'badge': 'ready_to_dispatch'},
                 {'label': 'Sales Return', 'url_name': 'sales_return_list'},
                 {'label': 'House Blends', 'url_name': 'blend_recipe_list', 'feature': 'enable_blends'},
                 {'label': 'Pour into Display', 'url_name': 'display_pours', 'feature': 'enable_blends'},
@@ -262,6 +266,16 @@ def app_menu(request):
         return out
 
     filtered = filter_menu(raw_menu)
+
+    # Counts shown next to menu items
+    def add_badges(items):
+        for item in items:
+            if item.get('badge') == 'ready_to_dispatch':
+                from app.services import sale_flow
+                from app.services.notifications import user_stores
+                item['badge'] = sale_flow.ready(user_stores(user)).count() if user.is_authenticated else 0
+            add_badges(item.get('children') or [])
+    add_badges(filtered)
 
     return {
         'app_menu': filtered,
