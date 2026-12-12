@@ -4096,3 +4096,437 @@ class PriceSetupTests(TestCase):
         r = self.client.post(reverse('bulk_add_product_unit_prices'), {'csv_file': upload, 'next': 'price_list'})
         self.assertRedirects(r, reverse('price_list'), fetch_redirect_response=False)
         self.assertEqual(self.prices(rice), [('Piece', 1, 'RETAIL', 5000)])
+
+
+class StockLevelTests(TestCase):
+    """Stock shown in every unit of a product (app/services/stock_levels.py)."""
+
+    def setUp(self):
+        from app.models.products import Inventory, StoreLocation
+        self.user = User.objects.create_superuser('levels', 'l@example.com', 'pw')
+        self.client.force_login(self.user)
+        ml = UnitOfMeasure.objects.create(name='ml', abbreviation='ml')
+        bottle = UnitOfMeasure.objects.create(name='Bottle 500 ml', abbreviation='b500')
+        piece = UnitOfMeasure.objects.create(name='Piece', abbreviation='pc')
+        dozen = UnitOfMeasure.objects.create(name='Dozen', abbreviation='dz')
+        carton = UnitOfMeasure.objects.create(name='Carton', abbreviation='ctn')
+        self.perfume = Product.objects.create(name='Oud', sku='OUD-1')
+        ProductUnitPrice.objects.create(product=self.perfume, unit=ml, conversion_factor=1, price=300)
+        ProductUnitPrice.objects.create(product=self.perfume, unit=bottle, conversion_factor=500, price=140000)
+        ProductUnitPrice.objects.create(product=self.perfume, unit=bottle, conversion_factor=500, price=130000,
+                                        price_level=ProductUnitPrice.WHOLESALE)
+        self.soap = Product.objects.create(name='Soap', sku='SOAP-1')
+        for unit, factor in ((piece, 1), (dozen, 12), (carton, 48)):
+            ProductUnitPrice.objects.create(product=self.soap, unit=unit, conversion_factor=factor, price=1000 * factor)
+        self.salt = Product.objects.create(name='Salt', sku='SALT-1')            # no stock anywhere
+        self.shop = StoreLocation.objects.create(name='Shop')
+        self.store = StoreLocation.objects.create(name='Store')
+        Inventory.objects.create(product=self.perfume, store=self.shop, quantity_in_stock=1250, reorder_level=500)
+        Inventory.objects.create(product=self.perfume, store=self.store, quantity_in_stock=1000, reorder_level=500)
+        Inventory.objects.create(product=self.soap, store=self.shop, quantity_in_stock=113, reorder_level=200)
+
+    def test_breakdown_into_whole_units_biggest_first(self):
+        from app.services.stock_levels import level, product_units
+        lvl = level(113, product_units(self.soap))
+        self.assertEqual(lvl.breakdown_text, '2 Carton + 1 Dozen + 5 Piece')
+        # Counted from each bigger unit down: whole units only, the rest in smaller units
+        self.assertEqual([(u.name, text) for u, text in lvl.per_unit],
+                         [('Carton', '2 Carton + 1 Dozen + 5 Piece'), ('Dozen', '9 Dozen + 5 Piece')])
+        self.assertEqual([text for _, text in lvl.other_units], ['9 Dozen + 5 Piece'])
+        self.assertEqual(level(1000, product_units(self.perfume)).breakdown_text, '2 Bottle 500 ml')
+        self.assertEqual(level(0, product_units(self.perfume)).breakdown_text, '0 ml')
+        self.assertEqual(level(7, []).breakdown_text, '7 base units')
+
+    def test_page_totals_stores_and_filters(self):
+        url = reverse('stock_levels')
+        r = self.client.get(url)
+        self.assertEqual(r.status_code, 200)
+        rows = {row.product.name: row for row in r.context['levels']}
+        self.assertEqual(rows['Oud'].total.quantity, 2250)
+        self.assertEqual(rows['Oud'].total.breakdown_text, '4 Bottle 500 ml + 250 ml')
+        self.assertEqual([(s.name, lvl.breakdown_text) for s, lvl, _ in rows['Oud'].stores],
+                         [('Shop', '2 Bottle 500 ml + 250 ml'), ('Store', '2 Bottle 500 ml')])
+        self.assertContains(r, '4 Bottle 500 ml + 250 ml')
+
+        names = lambda **q: [row.product.name for row in self.client.get(url, q).context['levels']]
+        self.assertEqual(names(store=self.store.pk, show='in_stock'), ['Oud'])
+        self.assertEqual(names(show='out'), ['Salt'])
+        self.assertEqual(names(show='low'), ['Salt', 'Soap'])
+        self.assertEqual(names(q='oud'), ['Oud'])
+        store_row = self.client.get(url, {'store': self.store.pk}).context['levels']
+        self.assertEqual({row.product.name: row.total.quantity for row in store_row}, {'Oud': 1000, 'Salt': 0, 'Soap': 0})
+
+    def test_export_csv_and_excel(self):
+        import csv as csv_module
+        import io
+        import openpyxl
+        r = self.client.get(reverse('stock_levels_export', args=['csv']), {'q': 'soap'})
+        rows = list(csv_module.reader(io.StringIO(r.content.decode())))
+        self.assertEqual(rows[0][:9], ['Product', 'SKU', 'Category', 'In stock', 'Base unit', 'In whole units',
+                                       'Also counted as', 'Reorder level', 'Status'])
+        self.assertEqual(rows[0][9:], ['Shop: in stock', 'Store: in stock', 'Shop: in whole units', 'Store: in whole units'])
+        self.assertEqual(rows[1], ['Soap', 'SOAP-1', '', '113', 'Piece', '2 Carton + 1 Dozen + 5 Piece',
+                                   '9 Dozen + 5 Piece', '200', 'Low', '113', '0', '2 Carton + 1 Dozen + 5 Piece', ''])
+        # One store: no per-store columns; every matching product, not just one page
+        r = self.client.get(reverse('stock_levels_export', args=['xlsx']), {'store': self.shop.pk})
+        ws = openpyxl.load_workbook(io.BytesIO(r.content)).active
+        self.assertEqual(ws['A1'].value, 'Stock levels: Shop')
+        self.assertEqual([c.value for c in ws[4]][-1], 'Status')
+        self.assertEqual([(row[0], row[3], row[5]) for row in ws.iter_rows(min_row=5, values_only=True)],
+                         [('Oud', 1250, '2 Bottle 500 ml + 250 ml'), ('Salt', 0, '0 base units'),
+                          ('Soap', 113, '2 Carton + 1 Dozen + 5 Piece')])
+        self.assertEqual(self.client.get(reverse('stock_levels_export', args=['pdf'])).status_code, 404)
+
+    def test_product_page_shows_the_breakdown(self):
+        r = self.client.get(reverse('product_details_page', args=[self.perfume.pk]))
+        self.assertEqual(r.context['stock_level'].breakdown_text, '4 Bottle 500 ml + 250 ml')
+        self.assertContains(r, '= 2 Bottle 500 ml + 250 ml')
+
+
+class NotificationTests(TestCase):
+    """The header bell and Notifications page (app/services/notifications.py)."""
+
+    def setUp(self):
+        from app.models.organization import Branch
+        self.branch_a = Branch.objects.create(name='Town', contact_person='A', contact='1')
+        self.branch_b = Branch.objects.create(name='Market', contact_person='B', contact='2')
+        self.shop = StoreLocation.objects.create(name='Shop', branch=self.branch_a)
+        self.store = StoreLocation.objects.create(name='Store', branch=self.branch_b)
+        self.piece = UnitOfMeasure.objects.create(name='Piece', abbreviation='pc')
+        self.soap = Product.objects.create(name='Soap', sku='SOAP-1')
+        ProductUnitPrice.objects.create(product=self.soap, unit=self.piece, conversion_factor=1, price=1000)
+        Inventory.objects.create(product=self.soap, store=self.shop, quantity_in_stock=0, reorder_level=10)
+        Inventory.objects.create(product=self.soap, store=self.store, quantity_in_stock=5, reorder_level=10)
+        self.admin = User.objects.create_superuser('boss', 'b@example.com', 'pw')
+
+    def user_with(self, name, *modules, branch=None):
+        from app.models.human_resource import Department, Employee, Role, RoleModule, UserProfile
+        role = Role.objects.create(name=f'role-{name}')
+        for m in modules:
+            RoleModule.objects.create(role=role, module_id=m, module_name=str(m))
+        user = User.objects.create_user(name, f'{name}@example.com', 'pw')
+        profile, _ = UserProfile.objects.get_or_create(user=user)
+        profile.roles.add(role)
+        if branch:
+            dept, _ = Department.objects.get_or_create(name='Shop floor')
+            employee = Employee.objects.create(user=user, gender='Male', contact='0', branch=branch,
+                                               department=dept, date_joined=timezone.localdate())
+            profile.employee = employee
+            profile.save()
+        return user
+
+    def keys(self, user):
+        from app.services.notifications import live_alerts
+        return {a.key: a for a in live_alerts(user)}
+
+    def test_cashiers_get_stock_alerts_for_their_branch_only(self):
+        cashier = self.user_with('cashier', 4, branch=self.branch_a)
+        alerts = self.keys(cashier)
+        self.assertEqual(list(alerts), [f'stock-{self.shop.pk}'])          # no transfer or price alerts
+        self.assertEqual(alerts[f'stock-{self.shop.pk}'].text, '1 product out of stock.')
+        self.assertEqual(alerts[f'stock-{self.shop.pk}'].url, f"{reverse('restock_request')}?store={self.shop.pk}")
+        # Admins see every store, and link to Stock Levels
+        admin = self.keys(self.admin)
+        self.assertEqual(admin[f'stock-{self.store.pk}'].text, '1 product running low.')
+        self.assertEqual(admin[f'stock-{self.store.pk}'].url, f"{reverse('restock_reorder')}?store={self.store.pk}")
+
+    def test_stock_staff_see_transfers_waiting(self):
+        from app.models.transactions import TransferRequest
+        storekeeper = self.user_with('keeper', 3, branch=self.branch_b)
+        TransferRequest.objects.create(requested_by=self.admin, from_store=self.store, to_store=self.shop)
+        alerts = self.keys(storekeeper)
+        self.assertEqual(alerts['requests-pending'].count, 1)
+        self.assertNotIn('requests-pending', self.keys(self.user_with('seller', 4, branch=self.branch_a)))
+
+    def test_requester_is_told_when_their_request_is_approved_or_rejected(self):
+        from app.models.notifications import Notification
+        from app.models.transactions import TransferRequest
+        from app.services import controls
+        seller = self.user_with('seller', 4, branch=self.branch_a)
+        tr = TransferRequest.objects.create(requested_by=seller, from_store=self.store, to_store=self.shop)
+        self.assertFalse(Notification.objects.exists())                    # creating it tells nobody
+        controls.set_current_user(self.admin)
+        try:
+            tr.status, tr.approved_by = 'approved', self.admin
+            tr.save()
+            tr.save()                                                      # no change: no second notice
+            other = TransferRequest.objects.create(requested_by=seller, from_store=self.store, to_store=self.shop)
+            other.status, other.approved_by = 'rejected', self.admin
+            other.note = 'Please\n\nRejection Reason: Not enough stock'
+            other.save()
+            mine = TransferRequest.objects.create(requested_by=self.admin, from_store=self.store, to_store=self.shop)
+            mine.status = 'approved'
+            mine.save()                                                    # own action: not told
+        finally:
+            controls.set_current_user(None)
+        notes = list(seller.notifications.order_by('id'))
+        self.assertEqual([n.title for n in notes], [f'Transfer request #{tr.pk} approved',
+                                                    f'Transfer request #{other.pk} rejected'])
+        self.assertIn('Reason: Not enough stock', notes[1].message)
+        self.assertFalse(self.admin.notifications.exists())
+
+    def test_transfer_moves_and_adjustments_are_reported_once(self):
+        from app.models.transactions import StockAdjustment, StockTransfer, TransferRequest
+        seller = self.user_with('seller', 4, branch=self.branch_a)
+        keeper = self.user_with('keeper', 3, branch=self.branch_b)
+        tr = TransferRequest.objects.create(requested_by=seller, from_store=self.store, to_store=self.shop)
+        st = StockTransfer.objects.create(transfer_request=tr, from_store=self.store, to_store=self.shop, created_by=keeper)
+        for status in ('in_transit', 'completed'):
+            st.status = status
+            st.save()
+        self.assertEqual([n.title for n in seller.notifications.order_by('id')],
+                         [f'Stock on its way: ST{st.pk:04d} (request #{tr.pk})', f'Stock received: ST{st.pk:04d} (request #{tr.pk})'])
+        self.assertEqual(keeper.notifications.count(), 2)
+        # A two-line adjustment applied: its maker is told once
+        rice = Product.objects.create(name='Rice')
+        ProductUnitPrice.objects.create(product=rice, unit=self.piece, conversion_factor=1, price=500)
+        lines = [StockAdjustment.objects.create(store=self.shop, reference='ADJ-9', created_by=keeper, product=p,
+                                                unit=self.piece, quantity_change=3, ui_quantity_change=3, ui_unit=self.piece)
+                 for p in (self.soap, rice)]
+        for adj in lines:
+            adj.status = 'applied'
+            adj.save(update_fields=['status'])
+        self.assertEqual(keeper.notifications.filter(kind='adjustment').count(), 1)
+
+    def test_bell_feed_open_and_mark_all_read(self):
+        from app.services.notifications import notify
+        seller = self.user_with('seller', 4, branch=self.branch_a)
+        notify([seller], 'transfer', 'k1', 'First', 'one', reverse('notifications'))
+        notify([seller], 'transfer', 'k1', 'First again')                 # same key: ignored
+        notify([seller], 'transfer', 'k2', 'Second', 'two', 'https://evil.example.com/')
+        self.client.force_login(seller)
+        data = self.client.get(reverse('notification_feed')).json()
+        self.assertEqual((data['unread'], data['count']), (2, 3))         # + 1 stock alert
+        self.assertEqual([e['title'] for e in data['events']], ['Second', 'First'])
+        r = self.client.get(data['events'][0]['url'])                     # outside link: not followed
+        self.assertRedirects(r, reverse('notifications'), fetch_redirect_response=False)
+        self.assertEqual(self.client.get(reverse('notification_feed')).json()['unread'], 1)
+        self.client.post(reverse('notifications_read_all'))
+        self.assertEqual(self.client.get(reverse('notification_feed')).json()['unread'], 0)
+        other = self.user_with('other', 4)
+        self.client.force_login(other)
+        self.assertEqual(self.client.get(data['events'][1]['url']).status_code, 404)   # someone else's
+
+    def test_page_lists_low_stock_and_bell_refresh_does_not_keep_session_alive(self):
+        seller = self.user_with('seller', 4, branch=self.branch_a)
+        self.client.force_login(seller)
+        r = self.client.get(reverse('notifications'))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual([(inv.store.name, lvl.quantity, coming) for inv, lvl, coming in r.context['low_stock']],
+                         [('Shop', 0, 0)])
+        import time
+        idle_since = time.time() - 120          # idle for 2 minutes
+        session = self.client.session
+        session['last_activity'] = idle_since
+        session.save()
+        self.client.get(reverse('notification_feed'))
+        self.assertEqual(self.client.session.get('last_activity'), idle_since)
+        self.client.get(reverse('notifications'))                          # a real page view does count
+        self.assertGreater(self.client.session.get('last_activity'), idle_since)
+
+
+class SettingsPageTests(TestCase):
+    """Settings page sections, stock defaults, notification settings and the header gear."""
+
+    def setUp(self):
+        from app.models.organization import OrganizationSetting
+        self.admin = User.objects.create_superuser('settings', 's@example.com', 'pw')
+        self.client.force_login(self.admin)
+        self.config = OrganizationSetting.load
+
+    def save(self, section, **data):
+        return self.client.post(reverse('update_settings_page'), dict(section=section, **data))
+
+    def test_sections_save_only_their_own_fields(self):
+        page = self.client.get(reverse('settings_page'), {'tab': 'stock'})
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(page.context['active'], 'stock')
+        self.assertEqual([s['key'] for s in page.context['sections']],
+                         ['company', 'sales', 'tax', 'stock', 'notifications'])
+        r = self.save('tax', vat_registered='on', vat_rate='18', tin='1000123456')
+        self.assertRedirects(r, reverse('settings_page') + '?tab=tax', fetch_redirect_response=False)
+        self.save('sales', enable_blends='on')
+        config = self.config()
+        self.assertEqual((config.vat_registered, config.tin, config.enable_blends), (True, '1000123456', True))
+        # A bad value keeps the section open with its error, and saves nothing
+        r = self.save('tax', vat_registered='on', vat_rate='150')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.context['active'], 'tax')
+        self.assertTrue(next(s for s in r.context['sections'] if s['key'] == 'tax')['has_errors'])
+        self.assertEqual(self.config().vat_rate, 18)
+        self.assertTrue(self.config().enable_blends)                     # other sections untouched
+
+    def test_default_reorder_level_for_new_and_existing_stock(self):
+        shop = StoreLocation.objects.create(name='Shop')
+        old = Inventory.objects.create(product=Product.objects.create(name='Old'), store=shop)
+        self.assertEqual(old.reorder_level, 10)
+        self.save('stock', default_reorder_level='25', sales_history_days='30', reorder_cover_days='14')
+        new = Inventory.objects.create(product=Product.objects.create(name='New'), store=shop)
+        self.assertEqual(new.reorder_level, 25)
+        old.refresh_from_db()
+        self.assertEqual(old.reorder_level, 10)                         # only when asked
+        self.save('stock', default_reorder_level='40', sales_history_days='30', reorder_cover_days='14',
+                  apply_to_existing='on')
+        self.assertEqual(sorted(Inventory.objects.values_list('reorder_level', flat=True)), [40, 40])
+
+    def test_notification_settings_turn_alerts_and_updates_off(self):
+        from app.services.notifications import live_alerts, notify
+        shop = StoreLocation.objects.create(name='Shop')
+        Inventory.objects.create(product=Product.objects.create(name='Soap'), store=shop, quantity_in_stock=0)
+        keys = lambda: {a.key for a in live_alerts(self.admin)}
+        self.assertEqual(keys(), {f'stock-{shop.pk}', 'products-unpriced'})
+        r = self.save('notifications', alert_transfers='on', alert_expiry='on', alert_expiry_days='14',
+                      alert_overdue_days='30', escalate_after_days='3', notify_updates='')
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(keys(), set())
+        other = User.objects.create_user('other', 'o@example.com', 'pw')
+        notify([other], 'transfer', 'k', 'Hello')
+        self.assertFalse(other.notifications.exists())                  # updates switched off
+        r = self.save('notifications', alert_expiry='on', alert_expiry_days='0', alert_overdue_days='30',
+                      escalate_after_days='3')
+        self.assertEqual(r.status_code, 200)                            # expiry on needs its days
+        self.assertEqual(self.config().alert_expiry_days, 14)
+
+    def test_header_gear_opens_settings_for_those_allowed(self):
+        self.assertContains(self.client.get(reverse('notifications')), f'href="{reverse("settings_page")}" title="Settings"')
+        from app.models.human_resource import Role, RoleModule, UserProfile
+        role = Role.objects.create(name='Sales only')
+        RoleModule.objects.create(role=role, module_id=4, module_name='Sales')
+        seller = User.objects.create_user('seller', 'x@example.com', 'pw')
+        UserProfile.objects.get_or_create(user=seller)[0].roles.add(role)
+        self.client.force_login(seller)
+        self.assertNotContains(self.client.get(reverse('notifications')), 'title="Settings"')
+
+
+class RestockTests(TestCase):
+    """Low stock reminders with a call to action (app/services/restock.py)."""
+
+    def setUp(self):
+        from app.models.organization import Branch
+        self.town = Branch.objects.create(name='Town', contact_person='A', contact='1')
+        self.shop = StoreLocation.objects.create(name='Shop', branch=self.town)
+        self.warehouse = StoreLocation.objects.create(name='Warehouse', is_default=True)
+        self.piece = UnitOfMeasure.objects.create(name='Piece', abbreviation='pc')
+        self.carton = UnitOfMeasure.objects.create(name='Carton', abbreviation='ctn')
+        self.soap = Product.objects.create(name='Soap', sku='SOAP-1')
+        ProductUnitPrice.objects.create(product=self.soap, unit=self.piece, conversion_factor=1, price=1000)
+        ProductUnitPrice.objects.create(product=self.soap, unit=self.carton, conversion_factor=24, price=22000)
+        self.boss = User.objects.create_superuser('boss', 'b@example.com', 'pw')
+        self.inv = Inventory.objects.create(product=self.soap, store=self.shop, quantity_in_stock=330, reorder_level=50)
+        Inventory.objects.create(product=self.soap, store=self.warehouse, quantity_in_stock=500, reorder_level=50)
+        # 300 sold in the last 30 days: 10 a day, leaving 30 (low)
+        sale = Sales.objects.create(store=self.shop, recorded_by=self.boss, total_amount=300000, balance=0)
+        SalesItem.objects.create(order=sale, product=self.soap, unit=self.piece, quantity=300, sale_price=1000)
+        self.inv.refresh_from_db()
+        self.acme = Supplier.objects.create(name='Acme')
+
+    def user_with(self, name, *modules, role_name=None):
+        from app.models.human_resource import Department, Employee, Role, RoleModule, UserProfile
+        role = Role.objects.create(name=role_name or f'role-{name}')
+        for m in modules:
+            RoleModule.objects.create(role=role, module_id=m, module_name=str(m))
+        user = User.objects.create_user(name, f'{name}@example.com', 'pw')
+        profile, _ = UserProfile.objects.get_or_create(user=user)
+        profile.roles.add(role)
+        dept, _ = Department.objects.get_or_create(name='Floor')
+        profile.employee = Employee.objects.create(user=user, gender='Male', contact='0', branch=self.town,
+                                                   department=dept, date_joined=timezone.localdate())
+        profile.save()
+        return user
+
+    def test_suggestion_from_recent_sales_and_last_purchase(self):
+        from app.services.restock import lines_for, suggested_base
+        self.assertEqual(self.inv.quantity_in_stock, 30)
+        self.assertIsNotNone(self.inv.low_since)
+        line = lines_for(self.shop)[0]
+        self.assertEqual((line.per_day, line.days_left, line.suggested), (10, 3, 110))   # 14 days x 10 - 30
+        self.assertEqual((line.unit, line.quantity), (self.carton, 5))                    # biggest unit, rounded up
+        # A pending order counts as on order; its supplier, unit and cost are suggested
+        po = PurchaseOrder.objects.create(supplier=self.acme, store=self.shop, status='PENDING', recorded_by='boss')
+        PurchaseOrderItem.objects.create(order=po, product=self.soap, unit=self.carton, quantity=1, unit_cost=20000)
+        line = lines_for(self.shop)[0]
+        self.assertEqual((line.coming, line.suggested, line.quantity), (24, 86, 4))
+        self.assertEqual((line.supplier, line.unit_cost), (self.acme, 20000))
+        self.assertEqual(suggested_base(0, 10, 0, 0, 14), 20)                               # no sales: 2 x reorder level
+
+    def test_alerts_skip_stock_on_order_and_snoozed_stores(self):
+        from app.services.notifications import live_alerts
+        from app.services.restock import snooze
+        cashier = self.user_with('cashier', 4)
+        keys = lambda u: [a.key for a in live_alerts(u)]
+        self.assertEqual(keys(cashier), [f'stock-{self.shop.pk}'])
+        snooze(cashier, [self.shop], 1)
+        self.assertEqual(keys(cashier), [])
+        self.assertIn(f'stock-{self.shop.pk}', keys(self.boss))                            # only for the snoozer
+        tr = TransferRequest.objects.create(requested_by=cashier, from_store=self.warehouse, to_store=self.shop)
+        from app.models.transactions import TransferRequestItem
+        TransferRequestItem.objects.create(transfer_request=tr, product=self.soap, units=self.piece, quantity=100)
+        self.assertNotIn(f'stock-{self.shop.pk}', keys(self.boss))                         # on order now
+
+    def test_managers_reorder_into_draft_purchase_orders(self):
+        url = reverse('restock_reorder')
+        cashier = self.user_with('cashier', 3, 4)
+        self.client.force_login(cashier)
+        self.assertEqual(self.client.get(url).status_code, 403)                          # not a manager
+        manager = self.user_with('manager', 3, role_name='Manager')
+        self.client.force_login(manager)
+        page = self.client.get(url, {'store': self.shop.pk})
+        self.assertEqual([l.product for l in page.context['lines']], [self.soap])
+        key = self.inv.pk
+        r = self.client.post(url, {'store': self.shop.pk, f'pick-{key}': '1', f'qty-{key}': '5',
+                                   f'unit-{key}': self.carton.pk, f'cost-{key}': '21000'})
+        self.assertEqual(r.status_code, 200)                                              # no supplier chosen
+        self.assertFalse(PurchaseOrder.objects.exists())
+        r = self.client.post(url, {'store': self.shop.pk, f'pick-{key}': '1', f'qty-{key}': '5',
+                                   f'unit-{key}': self.carton.pk, f'cost-{key}': '21000', f'supplier-{key}': self.acme.pk})
+        po = PurchaseOrder.objects.get()
+        self.assertRedirects(r, reverse('purchase_order_detail', args=[po.pk]), fetch_redirect_response=False)
+        self.assertEqual((po.status, po.store, po.supplier), ('PENDING', self.shop, self.acme))
+        item = po.items.get()
+        self.assertEqual((item.unit, item.quantity, item.base_quantity, int(item.unit_cost)), (self.carton, 5, 120, 21000))
+        self.inv.refresh_from_db()
+        self.assertEqual(self.inv.quantity_in_stock, 30)                                  # a draft adds no stock
+
+    def test_cashiers_request_stock_from_another_store(self):
+        cashier = self.user_with('cashier', 4)
+        self.client.force_login(cashier)
+        url = reverse('restock_request')
+        page = self.client.get(url)
+        self.assertEqual((page.context['store'], page.context['default_source']), (self.shop, self.warehouse.pk))
+        key = self.inv.pk
+        self.client.post(url, {'store': self.shop.pk, 'from_store': self.warehouse.pk, f'pick-{key}': '1',
+                               f'qty-{key}': '110', f'unit-{key}': self.piece.pk})
+        tr = TransferRequest.objects.get()
+        self.assertEqual((tr.requested_by, tr.from_store, tr.to_store, tr.status), (cashier, self.warehouse, self.shop, 'pending'))
+        self.assertEqual([(i.product, i.quantity, i.base_quantity) for i in tr.items.all()], [(self.soap, 110, 110)])
+
+    def test_managers_told_once_when_low_stock_is_left_unordered(self):
+        from datetime import timedelta
+        from app.services.restock import escalate
+        manager = self.user_with('manager', 3, role_name='Manager')
+        cashier = self.user_with('cashier', 4)
+        self.assertEqual(escalate(), 0)                                                  # low for under 3 days
+        Inventory.objects.filter(pk=self.inv.pk).update(low_since=timezone.now() - timedelta(days=4))
+        self.assertEqual(escalate(), 1)
+        note = manager.notifications.get()
+        self.assertEqual(note.kind, 'stock')
+        self.assertIn('Soap', note.message)
+        self.assertFalse(cashier.notifications.exists())
+        self.assertEqual(escalate(), 0)                                                  # once per low spell
+        # Restocked above the level: the spell ends
+        self.inv.refresh_from_db()
+        self.inv.quantity_in_stock = 200
+        self.inv.save()
+        self.inv.refresh_from_db()
+        self.assertEqual((self.inv.low_since, self.inv.escalated_at), (None, None))
+
+    def test_daily_banner_shows_once_and_can_be_snoozed(self):
+        cashier = self.user_with('cashier', 4)
+        self.client.force_login(cashier)
+        first = self.client.get(reverse('notifications'))
+        self.assertContains(first, 'Restock reminder')
+        self.assertNotContains(self.client.get(reverse('notifications')), 'Restock reminder')
+        r = self.client.post(reverse('restock_snooze'), {'days': '1', 'next': reverse('notifications')})
+        self.assertRedirects(r, reverse('notifications'), fetch_redirect_response=False)
+        from app.models.notifications import StockAlertSnooze
+        self.assertEqual(StockAlertSnooze.objects.get(user=cashier).store, self.shop)

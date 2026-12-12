@@ -31,6 +31,9 @@ from .views.reports import sales_report_views, inventory_reports, profit_export
 from app.views import blend_views
 from app.views import display_views
 from app.views import price_list_views
+from app.views import stock_level_views
+from app.views import notification_views
+from app.views import restock_views
 from app.views import stock_adjustments
 from .views.roles_views import *
 from .views.user_views import *
@@ -287,6 +290,15 @@ urlpatterns = [
     # Product Unit Prices bulk upload and template
     path('products/unit-prices/bulk-add/', bulk_add_product_unit_prices_view, name='bulk_add_product_unit_prices'),
     path('products/prices/', price_list_views.price_list_view, name='price_list'),
+    path('stock-levels/', stock_level_views.stock_levels_view, name='stock_levels'),
+    path('stock/reorder/', restock_views.reorder_view, name='restock_reorder'),
+    path('stock/request-restock/', restock_views.request_view, name='restock_request'),
+    path('stock/restock/snooze/', restock_views.snooze_view, name='restock_snooze'),
+    path('notifications/', notification_views.notifications_view, name='notifications'),
+    path('notifications/feed/', notification_views.notification_feed_view, name='notification_feed'),
+    path('notifications/<int:notification_id>/open/', notification_views.notification_open_view, name='notification_open'),
+    path('notifications/read-all/', notification_views.notifications_read_all_view, name='notifications_read_all'),
+    path('stock-levels/export/<str:format>/', stock_level_views.stock_levels_export_view, name='stock_levels_export'),
     path('products/prices/save/', price_list_views.price_save_view, name='price_list_save'),
     path('products/prices/export/', price_list_views.price_export_view, name='price_list_export'),
     path('products/unit-prices/bulk-template/', download_product_unit_price_template_view, name='download_product_unit_price_template'),

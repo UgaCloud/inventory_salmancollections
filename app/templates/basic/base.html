@@ -438,65 +438,38 @@
               </a>
             </li>
             {% endcomment %}
-            <!-- Notifications -->
-            <li class="nav-item dropdown nav-item-box">
-              <a
-                href="javascript:void(0);"
-                class="dropdown-toggle nav-link"
-                data-bs-toggle="dropdown"
-              >
+            <!-- Notifications (app/services/notifications.py; filled in by the script below) -->
+            {% if user.is_authenticated %}
+            <li class="nav-item dropdown nav-item-box" id="notif-bell" data-feed="{% url 'notification_feed' %}" data-read-all="{% url 'notifications_read_all' %}" data-csrf="{{ csrf_token }}">
+              <a href="javascript:void(0);" class="dropdown-toggle nav-link position-relative" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-label="Notifications">
                 <i class="ti ti-bell"></i>
+                <span class="badge rounded-pill bg-danger position-absolute d-none" id="notif-count" style="top: 2px; right: 0; font-size: 10px;"></span>
               </a>
               <div class="dropdown-menu notifications">
                 <div class="topnav-dropdown-header">
                   <h5 class="notification-title">Notifications</h5>
-                  <a href="javascript:void(0)" class="clear-noti"
-                    >Mark all as read</a
-                  >
+                  <a href="javascript:void(0)" class="clear-noti d-none" id="notif-read-all">Mark all as read</a>
                 </div>
                 <div class="noti-content">
-                  <ul class="notification-list">
-                    <li class="notification-message">
-                      <a href="{% url 'under_maintenance_page' %}">
-                        <div class="media d-flex">
-                          <span class="avatar flex-shrink-0">
-                            <img
-                              alt="Img"
-                              src="{% static 'assets/img/profiles/avatar-13.jpg' %}"
-                            />
-                          </span>
-                          {% comment %} <div class="flex-grow-1">
-                            <p class="noti-details">
-                              <span class="noti-title">James Kirwin</span>
-                              confirmed his order. Order No: #78901.Estimated
-                              delivery: 2 days
-                            </p>
-                            <p class="noti-time">4 mins ago</p>
-                          </div> {% endcomment %}
-                        </div>
-                      </a>
-                    </li>
+                  <ul class="notification-list" id="notif-list">
+                    <li class="notification-message text-muted p-3">Loading...</li>
                   </ul>
                 </div>
-                <div
-                  class="topnav-dropdown-footer d-flex align-items-center gap-3"
-                >
-                  <a href="#" class="btn btn-secondary btn-md w-100">Cancel</a>
-                  <a
-                    href="{% url 'under_maintenance_page' %}"
-                    class="btn btn-primary btn-md w-100"
-                    >View all</a
-                  >
+                <div class="topnav-dropdown-footer d-flex align-items-center gap-3">
+                  <a href="{% url 'notifications' %}" class="btn btn-primary btn-md w-100">View all</a>
                 </div>
               </div>
             </li>
+            {% endif %}
             <!-- /Notifications -->
 
+            {% if can_open_settings %}
             <li class="nav-item nav-item-box">
-              <a href="{% url 'under_maintenance_page' %}"
+              <a href="{% url 'settings_page' %}" title="Settings" aria-label="Settings"
                 ><i class="ti ti-settings"></i
               ></a>
             </li>
+            {% endif %}
             {% if user.is_authenticated %}
             <li class="nav-item dropdown has-arrow main-drop profile-nav">
               <a
@@ -696,6 +669,24 @@
           {% endfor %} {% endif %}
           <!-- /Messages -->
 
+          <!-- Low stock reminder: once a day (app.context_processors.restock_banner) -->
+          {% with banner=restock_banner %}{% if banner %}
+          <div class="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2 alert-dismissible fade show" role="alert" id="restock-banner">
+            <div>
+              <i class="ti ti-package me-1"></i><strong>Restock reminder:</strong>
+              {% for a in banner.alerts %}<span class="ms-1">{{ a.title|cut:"Restock " }}: {{ a.text }}</span>{% if not forloop.last %};{% endif %}{% endfor %}
+            </div>
+            <div class="d-flex gap-2 align-items-center me-4">
+              <a href="{{ banner.alerts.0.url }}" class="btn btn-sm btn-warning">Review</a>
+              <form method="post" action="{% url 'restock_snooze' %}" class="m-0">
+                {% csrf_token %}<input type="hidden" name="days" value="1"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+                <button type="submit" class="btn btn-sm btn-outline-dark">Remind me tomorrow</button>
+              </form>
+            </div>
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+          </div>
+          {% endif %}{% endwith %}
+
           {% block content %}{% endblock content %}
         </div>
         <div
@@ -744,6 +735,8 @@
     <script src="{% static 'assets/plugins/select2/js/select2.min.js' %}"></script>
     <!-- Searchable product, category and unit dropdowns on every page -->
     <script src="{% static 'assets/js/searchable-selects.js' %}"></script>
+    <!-- The header bell: notifications refreshed every minute -->
+    <script src="{% static 'assets/js/notifications.js' %}"></script>
    
     <!-- Custom Select JS - FIXED PATH -->
     <!-- <script src="{% static 'assets/plugins/select2/js/custom-select.js' %}"></script> -->

@@ -7,3 +7,5 @@ from .human_resource import *
 from .accounting import *
 
 from .blends import *
+
+from .notifications import *

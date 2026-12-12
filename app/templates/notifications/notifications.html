@@ -1,0 +1,130 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">Notifications</h4>
+            <h6>What needs your attention now, and what has happened to things you started.</h6>
+        </div>
+    </div>
+    {% if unread %}
+    <div class="page-btn">
+        <form method="post" action="{% url 'notifications_read_all' %}">{% csrf_token %}
+            <button type="submit" class="btn btn-outline-primary"><i class="ti ti-checks me-1"></i>Mark all as read ({{ unread }})</button>
+        </form>
+    </div>
+    {% endif %}
+</div>
+
+<div class="card">
+    <div class="card-header"><h5 class="card-title mb-0">Needs attention</h5></div>
+    <div class="card-body p-0">
+        <ul class="list-group list-group-flush">
+            {% for a in alerts %}
+            <li class="list-group-item d-flex justify-content-between align-items-center">
+                <div>
+                    <span class="badge bg-{{ a.level }}{% if a.level == 'warning' %} text-dark{% endif %} me-2">{{ a.group }}</span>
+                    <strong>{{ a.title }}</strong>
+                    <span class="text-muted ms-1">{{ a.text }}</span>
+                </div>
+                <a href="{{ a.url }}" class="btn btn-sm btn-outline-secondary">View</a>
+            </li>
+            {% empty %}
+            <li class="list-group-item text-muted text-center py-4"><i class="ti ti-circle-check text-success me-1"></i>Nothing needs your attention.</li>
+            {% endfor %}
+        </ul>
+    </div>
+</div>
+
+{% if low_stock %}
+<div class="card" id="stock">
+    <div class="card-header"><h5 class="card-title mb-0">Low and out of stock</h5></div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table mb-0 align-middle">
+                <thead class="thead-light"><tr><th>Store</th><th>Product</th><th class="text-end">In stock</th><th>In whole units</th><th class="text-end">Reorder level</th><th></th></tr></thead>
+                <tbody>
+                {% for inv, lvl, coming in low_stock %}
+                    {% ifchanged inv.store_id %}
+                    <tr class="table-light">
+                        <td colspan="6"><div class="d-flex flex-wrap gap-2 align-items-center">
+                            <strong class="me-auto">{{ inv.store.name }}</strong>
+                            <a href="{% url restock_page %}?store={{ inv.store_id }}" class="btn btn-sm btn-primary">{% if restock_page == 'restock_reorder' %}Reorder{% else %}Request stock{% endif %}</a>
+                            <form method="post" action="{% url 'restock_snooze' %}" class="m-0">{% csrf_token %}
+                                <input type="hidden" name="store" value="{{ inv.store_id }}"><input type="hidden" name="next" value="{% url 'notifications' %}#stock">
+                                <button type="submit" name="days" value="1" class="btn btn-sm btn-outline-secondary">Remind me tomorrow</button>
+                            </form>
+                        </div></td>
+                    </tr>
+                    {% endifchanged %}
+                    <tr>
+                        <td>{{ inv.store.name }}</td>
+                        <td>{{ inv.product.name }} <small class="text-muted">{{ inv.product.sku }}</small></td>
+                        <td class="text-end">{{ lvl.quantity|intcomma }} {{ lvl.base_name }} {% if not lvl.quantity %}<span class="badge bg-danger ms-1">Out</span>{% endif %}</td>
+                        <td>{% if lvl.has_bigger_units and lvl.quantity %}{{ lvl.breakdown_text }}{% else %}&mdash;{% endif %}</td>
+                        <td class="text-end">{{ inv.reorder_level|intcomma }}</td>
+                        <td>{% if coming %}<span class="badge bg-info">On order ({{ coming|intcomma }})</span>{% endif %}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+{% if expiring %}
+<div class="card" id="expiry">
+    <div class="card-header"><h5 class="card-title mb-0">Batches expiring within {{ expiry_days }} days</h5></div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table mb-0 align-middle">
+                <thead class="thead-light"><tr><th>Store</th><th>Product</th><th>Expiry date</th><th class="text-end">Left in batch</th></tr></thead>
+                <tbody>
+                {% for b in expiring %}
+                    <tr>
+                        <td>{{ b.store.name }}</td>
+                        <td>{{ b.product.name }}</td>
+                        <td>{{ b.expiry_date|date:"d M Y" }} {% if b.is_expired %}<span class="badge bg-danger ms-1">Expired</span>{% else %}<small class="text-muted">in {{ b.days_to_expiry }} day{{ b.days_to_expiry|pluralize }}</small>{% endif %}</td>
+                        <td class="text-end">{{ b.remaining_quantity|intcomma }}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<div class="card">
+    <div class="card-header"><h5 class="card-title mb-0">Updates</h5></div>
+    <div class="card-body p-0">
+        <ul class="list-group list-group-flush">
+            {% for n in page %}
+            <li class="list-group-item d-flex justify-content-between align-items-start {% if not n.is_read %}bg-light{% endif %}">
+                <div>
+                    {% if not n.is_read %}<span class="badge bg-primary me-1">New</span>{% endif %}
+                    <strong>{{ n.title }}</strong>
+                    <div class="text-muted fs-13">{{ n.message }}</div>
+                    <small class="text-muted">{{ n.created_at|naturaltime }}</small>
+                </div>
+                <a href="{% url 'notification_open' n.id %}" class="btn btn-sm btn-outline-secondary">Open</a>
+            </li>
+            {% empty %}
+            <li class="list-group-item text-muted text-center py-4">No updates yet. You'll be told here when your transfer requests, transfers or stock adjustments move on.</li>
+            {% endfor %}
+        </ul>
+    </div>
+    {% if page.has_other_pages %}
+    <div class="card-footer d-flex justify-content-between align-items-center">
+        <span class="text-muted">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+        <div class="btn-group">
+            {% if page.has_previous %}<a class="btn btn-outline-secondary btn-sm" href="?page={{ page.previous_page_number }}">Previous</a>{% endif %}
+            {% if page.has_next %}<a class="btn btn-outline-secondary btn-sm" href="?page={{ page.next_page_number }}">Next</a>{% endif %}
+        </div>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

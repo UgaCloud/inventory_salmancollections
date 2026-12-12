@@ -24,7 +24,7 @@ class OrganizationSetting(SingletonModel):
     mobile = models.CharField(max_length=20, blank=True, null=True)
     office_phone_number1 = models.CharField(max_length=20, blank=True, null=True)
     office_phone_number2 = models.CharField(max_length=40, blank=True, null=True)
-    organization_logo = models.ImageField(upload_to="logo", height_field=None, width_field=None, max_length=None)
+    organization_logo = models.ImageField(upload_to="logo", blank=True)
     app_name = models.CharField(max_length=20, default="Inventory")
     currency = models.CharField(max_length=50, choices=CURRENCY_CHOICES, default='UGX')
     # Feature switches: each client turns on only what its business uses
@@ -41,6 +41,44 @@ class OrganizationSetting(SingletonModel):
     vat_rate = models.DecimalField(max_digits=5, decimal_places=2, default=18, verbose_name='VAT rate (%)')
     tin = models.CharField(max_length=30, blank=True, verbose_name='TIN',
                            help_text='Tax identification number, printed on receipts.')
+
+    # Stock defaults
+    default_reorder_level = models.PositiveIntegerField(
+        default=10, verbose_name='Default reorder level',
+        help_text='In base units. Given to a product when it is first stocked in a store; '
+                  'each store\'s level can still be changed on the product\'s page.')
+
+    # Restocking low stock (app/services/restock.py): suggested quantities
+    # come from recent sales
+    sales_history_days = models.PositiveSmallIntegerField(
+        default=30, verbose_name='Sales history (days)',
+        help_text='Suggested reorder quantities use the average daily sales over this many days.')
+    reorder_cover_days = models.PositiveSmallIntegerField(
+        default=14, verbose_name='Order enough for (days)',
+        help_text='A reorder or stock request suggests enough to last this many days at that rate.')
+
+    # Notifications (app/services/notifications.py): which alerts the header
+    # bell shows, and when
+    alert_low_stock = models.BooleanField(default=True, verbose_name='Low and out of stock',
+                                          help_text='Products at or below their reorder level, for everyone in that store.')
+    alert_transfers = models.BooleanField(default=True, verbose_name='Transfers and adjustments',
+                                          help_text='Requests to approve or send, stock on its way, adjustments to apply.')
+    alert_purchases = models.BooleanField(default=True, verbose_name='Purchase orders',
+                                          help_text='Orders not received yet, and those past their expected date.')
+    alert_expiry = models.BooleanField(default=True, verbose_name='Expiring batches')
+    alert_expiry_days = models.PositiveSmallIntegerField(default=30, verbose_name='Warn this many days before expiry')
+    alert_customers = models.BooleanField(default=True, verbose_name='Customer balances',
+                                          help_text='Customers over their credit limit or long overdue.')
+    alert_overdue_days = models.PositiveSmallIntegerField(default=30, verbose_name='Overdue after (days)',
+                                                          help_text='A sale unpaid for longer than this is overdue.')
+    alert_unpriced = models.BooleanField(default=True, verbose_name='Products without a price')
+    escalate_after_days = models.PositiveSmallIntegerField(
+        default=3, verbose_name='Tell managers after (days)',
+        help_text='When a product stays low this many days with nothing ordered, managers are told. 0 turns it off.')
+    notify_updates = models.BooleanField(
+        default=True, verbose_name='Updates to the people concerned',
+        help_text='Tell people when their transfer requests are approved or rejected, '
+                  'their stock is sent or received, and their adjustments are applied.')
     
 class Branch(models.Model):
 

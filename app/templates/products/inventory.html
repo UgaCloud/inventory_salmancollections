@@ -38,7 +38,7 @@
                     {{ data.inventory.store.name }}
                     {% if data.inventory.store.branch %}<div class="fs-12 text-muted">{{ data.inventory.store.branch }}</div>{% endif %}
                 </td>
-                <td class="text-end" data-order="{{ data.inventory.quantity_in_stock }}">{{ data.inventory.quantity_in_stock|intcomma }}</td>
+                <td class="text-end" data-order="{{ data.inventory.quantity_in_stock }}">{{ data.inventory.quantity_in_stock|intcomma }}{% if data.level.has_bigger_units and data.level.quantity %}<div class="fs-12 text-muted">= {{ data.level.breakdown_text }}</div>{% endif %}</td>
                 <td class="text-end" data-order="{{ data.committed_stock }}">{{ data.committed_stock|intcomma }}</td>
                 <td class="text-end fw-medium" data-order="{{ data.available_stock }}">{{ data.available_stock|intcomma }}</td>
                 <td class="text-end">{{ data.inventory.reorder_level|default:"0"|intcomma }}</td>

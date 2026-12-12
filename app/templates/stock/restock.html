@@ -1,0 +1,126 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">{% if mode == 'reorder' %}Reorder Low Stock{% else %}Request Stock{% endif %}</h4>
+            <h6>{% if mode == 'reorder' %}Draft purchase orders for what is running low, one per supplier.{% else %}Ask another store for what is running low. It goes for approval as a transfer request.{% endif %}</h6>
+        </div>
+    </div>
+    <div class="page-btn d-flex gap-2">
+        {% if mode == 'request' and can_reorder %}<a href="{% url 'restock_reorder' %}{% if store %}?store={{ store.id }}{% endif %}" class="btn btn-outline-primary">Reorder from suppliers instead</a>{% endif %}
+        {% if mode == 'reorder' %}<a href="{% url 'restock_request' %}{% if store %}?store={{ store.id }}{% endif %}" class="btn btn-outline-secondary">Request from another store instead</a>{% endif %}
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-body d-flex flex-wrap gap-3 align-items-end justify-content-between">
+        <form method="get" class="d-flex gap-2 align-items-end">
+            <div><label class="form-label">Store</label>
+                <select name="store" class="form-select" onchange="this.form.submit()" data-no-search>
+                    {% for s in stores %}<option value="{{ s.id }}" {% if store and s.id == store.id %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+                </select>
+            </div>
+        </form>
+        {% if store and lines %}
+        <form method="post" action="{% url 'restock_snooze' %}" class="d-flex gap-2 align-items-center">
+            {% csrf_token %}
+            <input type="hidden" name="store" value="{{ store.id }}">
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <span class="text-muted fs-13">Not now?</span>
+            <button type="submit" name="days" value="1" class="btn btn-sm btn-outline-secondary">Remind me tomorrow</button>
+            <button type="submit" name="days" value="3" class="btn btn-sm btn-outline-secondary">In 3 days</button>
+        </form>
+        {% endif %}
+    </div>
+</div>
+
+{% if not lines %}
+<div class="card"><div class="card-body text-center text-muted py-5"><i class="ti ti-circle-check text-success fs-24 d-block mb-2"></i>Nothing is running low{% if store %} at {{ store.name }}{% endif %}.</div></div>
+{% else %}
+<form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="store" value="{{ store.id }}">
+    <div class="card">
+        <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <h5 class="card-title mb-0">{{ lines|length }} product{{ lines|length|pluralize }} low at {{ store.name }}</h5>
+            <small class="text-muted">Suggested: enough for {{ config.reorder_cover_days }} days at the average daily sales of the last {{ config.sales_history_days }} days, less what is in stock and on order.</small>
+        </div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table mb-0 align-middle">
+                    <thead class="thead-light">
+                        <tr>
+                            <th style="width: 32px;"><input type="checkbox" class="form-check-input" id="pick-all" title="Tick all"></th>
+                            <th>Product</th>
+                            <th class="text-end">In stock</th>
+                            <th class="text-end">On order</th>
+                            <th class="text-end">Sold per day</th>
+                            <th style="width: 210px;">{% if mode == 'reorder' %}Order{% else %}Ask for{% endif %}</th>
+                            {% if mode == 'reorder' %}<th style="width: 130px;">Cost per unit</th><th style="width: 190px;">Supplier</th>{% endif %}
+                        </tr>
+                    </thead>
+                    <tbody>
+                    {% for line in lines %}
+                        <tr {% if line.on_order %}class="text-muted"{% endif %}>
+                            <td><input type="checkbox" class="form-check-input pick" name="pick-{{ line.inventory.id }}" value="1" {% if line.picked %}checked{% endif %}></td>
+                            <td>
+                                <a href="{% url 'product_details_page' line.product.id %}" class="fw-semibold">{{ line.product.name }}</a>
+                                <small class="d-block text-muted">{{ line.product.sku }} &middot; reorder level {{ line.inventory.reorder_level|intcomma }}</small>
+                            </td>
+                            <td class="text-end text-nowrap">
+                                {{ line.stock|intcomma }}
+                                {% if line.is_out %}<span class="badge bg-danger ms-1">Out</span>{% elif line.days_left is not None %}<small class="d-block text-muted">about {{ line.days_left }} day{{ line.days_left|pluralize }} left</small>{% endif %}
+                            </td>
+                            <td class="text-end">{% if line.on_order %}<span class="badge bg-info">On order</span> <small class="d-block">{{ line.coming|intcomma }}</small>{% else %}&mdash;{% endif %}</td>
+                            <td class="text-end">{% if line.per_day %}{{ line.per_day|floatformat:1 }}{% else %}<span class="text-muted">no sales</span>{% endif %}</td>
+                            <td>
+                                <div class="input-group input-group-sm">
+                                    <input type="text" inputmode="numeric" name="qty-{{ line.inventory.id }}" value="{{ line.quantity }}" class="form-control" style="max-width: 80px;">
+                                    <select name="unit-{{ line.inventory.id }}" class="form-select" data-no-search>
+                                        {% for u, f in line.units %}<option value="{{ u.id }}" {% if line.unit and u.id == line.unit.id %}selected{% endif %}>{{ u.name }}{% if f > 1 %} ({{ f|intcomma }}){% endif %}</option>{% empty %}<option value="">No units set up</option>{% endfor %}
+                                    </select>
+                                </div>
+                                <small class="text-muted">suggested {{ line.suggested|intcomma }} base unit{{ line.suggested|pluralize }}</small>
+                            </td>
+                            {% if mode == 'reorder' %}
+                            <td><input type="text" inputmode="numeric" name="cost-{{ line.inventory.id }}" value="{{ line.unit_cost|default_if_none:'' }}" class="form-control form-control-sm" placeholder="per unit"></td>
+                            <td>
+                                <select name="supplier-{{ line.inventory.id }}" class="form-select form-select-sm" data-search>
+                                    <option value="">Choose...</option>
+                                    {% for s in suppliers %}<option value="{{ s.id }}" {% if line.supplier and s.id == line.supplier.id %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+                                </select>
+                                {% if line.supplier %}<small class="text-muted">last bought here</small>{% endif %}
+                            </td>
+                            {% endif %}
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        <div class="card-footer d-flex flex-wrap gap-2 justify-content-end align-items-center">
+            {% if mode == 'request' %}
+            <label class="form-label mb-0 me-1" for="from_store">Ask</label>
+            <select name="from_store" id="from_store" class="form-select w-auto" data-no-search>
+                <option value="">Choose a store...</option>
+                {% for s in sources %}<option value="{{ s.id }}" {% if s.id == default_source %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+            </select>
+            <input type="text" name="note" class="form-control w-auto" placeholder="Note (optional)" style="min-width: 220px;">
+            <button type="submit" class="btn btn-primary">Send request</button>
+            {% else %}
+            <button type="submit" class="btn btn-primary">Create draft purchase orders</button>
+            {% endif %}
+        </div>
+    </div>
+</form>
+{% endif %}
+
+<script>
+document.getElementById('pick-all')?.addEventListener('change', e => {
+    document.querySelectorAll('.pick').forEach(box => { box.checked = e.target.checked; });
+});
+</script>
+{% endblock %}

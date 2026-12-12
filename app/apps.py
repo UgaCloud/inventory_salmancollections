@@ -19,4 +19,5 @@ class AppConfig(AppConfig):
         import app.signals.vat_signals
         import app.signals.accounting_signals
         import app.signals.control_signals
+        import app.signals.notification_signals
 

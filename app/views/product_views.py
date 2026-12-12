@@ -387,6 +387,9 @@ def product_details_view(request, _product_id):
             product=item, stock_transfer__status__in=['pending', 'in_transit']
         ).values_list('stock_transfer__from_store').annotate(committed=Sum('base_quantity'))
     )
+    # Stock broken down into the product's units (app/services/stock_levels.py)
+    from app.services.stock_levels import level as stock_level, product_units
+    units_biggest_first = product_units(item)
     inventory_data = []
     for inventory in inventories:
         committed_stock = committed_by_store.get(inventory.store_id, 0) or 0
@@ -395,6 +398,7 @@ def product_details_view(request, _product_id):
             'inventory': inventory,
             'committed_stock': committed_stock,
             'available_stock': available_stock,
+            'level': stock_level(inventory.quantity_in_stock, units_biggest_first),
             'status': 'out_of_stock' if available_stock == 0 else
                      'low_stock' if available_stock <= (inventory.reorder_level or 0) else
                      'in_stock'
@@ -413,6 +417,7 @@ def product_details_view(request, _product_id):
         'stock_movements': stock_movements,
         'units': get_all_units_of_measurement(),
         'total_physical_stock': sum(inv.quantity_in_stock for inv in inventories),
+        'stock_level': stock_level(sum(inv.quantity_in_stock for inv in inventories), units_biggest_first),
         'total_committed_stock': sum(data['committed_stock'] for data in inventory_data),
         'total_available_stock': sum(data['available_stock'] for data in inventory_data),
         'stores_with_stock': sum(1 for inv in inventories if inv.quantity_in_stock > 0),

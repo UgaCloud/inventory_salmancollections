@@ -11,35 +11,66 @@ from app.selectors.organization_selectors import *
 from app.models.organization import *
 
 
+def _settings_context(organization_settings, active='company', bound=None):
+    """One form per section (SETTINGS_SECTIONS); `bound` is the section form that has errors."""
+    sections = []
+    for key, (label, form_class, icon) in SETTINGS_SECTIONS.items():
+        form = bound if (bound is not None and key == active) else form_class(instance=organization_settings)
+        sections.append({'key': key, 'label': label, 'icon': icon, 'form': form,
+                         'has_errors': bool(bound is not None and key == active and bound.errors)})
+    return {
+        "currencies": get_all_currencies(),
+        "organization_settings": organization_settings,
+        "sections": sections,
+        "active": active if active in SETTINGS_SECTIONS else 'company',
+    }
+
+
 @login_required
 def settings_page(request):
-    all_currencies = get_all_currencies()
-    organization_settings = OrganizationSetting.load()   
-    
-    organization_settings_form = OrganizationSettingForm(instance=organization_settings)
-    
-    context = {
-        "currencies": all_currencies,
-        "organization_settings": organization_settings,
-        "organization_settings_form": organization_settings_form,
-    }
-    return render(request, 'organization/settings_page.html', context)
+    return render(request, 'organization/settings_page.html',
+                  _settings_context(OrganizationSetting.load(), request.GET.get('tab', 'company')))
+
 
 @login_required
 def update_organization_settings(request):
+    """Save one section of the Settings page (or, from older pages, the whole form)."""
     organization_settings = OrganizationSetting.load()
-    count = OrganizationSetting.objects.count()
-    
-    if request.method == 'POST':
-        organization_settings_form = OrganizationSettingForm(request.POST, request.FILES, instance=organization_settings)
-        
-        if organization_settings_form.is_valid():
-            organization_settings_form.save()
+    if request.method != 'POST':
+        return HttpResponseRedirect(reverse('settings_page'))
+
+    section = request.POST.get('section')
+    if section not in SETTINGS_SECTIONS:
+        form = OrganizationSettingForm(request.POST, request.FILES, instance=organization_settings)
+        if form.is_valid():
+            form.save()
             messages.success(request, SUCCESS_EDIT_MESSAGE)
         else:
             messages.error(request, FAILURE_MESSAGE)
-    
-    return HttpResponseRedirect(reverse('settings_page'))
+        return HttpResponseRedirect(reverse('settings_page'))
+
+    label, form_class, _ = SETTINGS_SECTIONS[section]
+    form = form_class(request.POST, request.FILES, instance=organization_settings)
+    if not form.is_valid():
+        messages.error(request, f'{label} was not saved. Please correct the errors below.')
+        return render(request, 'organization/settings_page.html',
+                      _settings_context(organization_settings, section, form))
+    form.save()
+    message = f'{label} settings saved.'
+    if section == 'stock' and form.cleaned_data.get('apply_to_existing'):
+        from app.models.products import Inventory
+        level = form.cleaned_data['default_reorder_level']
+        from django.db.models import F
+        from django.utils import timezone
+        changed = Inventory.objects.exclude(reorder_level=level).update(reorder_level=level)
+        # Keep "low since" right for the low stock reminders and escalation
+        Inventory.objects.filter(low_since__isnull=True, quantity_in_stock__lte=F('reorder_level')).update(
+            low_since=timezone.now())
+        Inventory.objects.filter(quantity_in_stock__gt=F('reorder_level')).exclude(low_since__isnull=True).update(
+            low_since=None, escalated_at=None)
+        message += f' Reorder level set to {level:,} for {changed:,} product{"s" if changed != 1 else ""} in stores.'
+    messages.success(request, message)
+    return HttpResponseRedirect(f"{reverse('settings_page')}?tab={section}")
 
 
 @login_required

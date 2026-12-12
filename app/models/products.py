@@ -415,12 +415,23 @@ class StoreLocation(models.Model):
         return sum(inv.quantity_in_stock for inv in self.inventory_set.all())
 
 
+def default_reorder_level():
+    """The reorder level a product gets when first stocked in a store (Settings > Stock)."""
+    from app.models.organization import OrganizationSetting
+    return OrganizationSetting.load().default_reorder_level
+
+
 class Inventory(models.Model):
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name='inventories')
     store = models.ForeignKey(StoreLocation, on_delete=models.CASCADE)
     quantity_in_stock = models.PositiveIntegerField(default=0)  # ALWAYS BASE UNITS
-    reorder_level = models.PositiveIntegerField(default=10)     # IN BASE UNITS
+    reorder_level = models.PositiveIntegerField(default=default_reorder_level)     # IN BASE UNITS
     last_updated = models.DateTimeField(auto_now=True)
+    # When stock last fell to or below the reorder level (cleared once it is
+    # above again), and when managers were told it had stayed low with
+    # nothing ordered (app/services/restock.py)
+    low_since = models.DateTimeField(null=True, blank=True, editable=False)
+    escalated_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta:
         unique_together = ('product', 'store')
@@ -433,7 +444,19 @@ class Inventory(models.Model):
     def save(self, *args, **kwargs):
         if self.quantity_in_stock < 0:
             raise ValidationError("Inventory cannot be negative")
+        self.track_low_stock()
+        if kwargs.get('update_fields') is not None:
+            kwargs['update_fields'] = set(kwargs['update_fields']) | {'low_since', 'escalated_at'}
         super().save(*args, **kwargs)
+
+    def track_low_stock(self):
+        from django.utils import timezone
+        if self.quantity_in_stock <= (self.reorder_level or 0):
+            if self.low_since is None:
+                self.low_since = timezone.now()
+        else:
+            self.low_since = None
+            self.escalated_at = None
 
     def __str__(self):
         return f"{self.product.name} @ {self.store.name} ({self.store.branch.name if self.store.branch else 'No Branch'})"

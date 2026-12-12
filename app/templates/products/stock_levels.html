@@ -1,0 +1,121 @@
+{% extends 'basic/base.html' %}
+{% load humanize %}
+
+{% block content %}
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">Stock Levels</h4>
+            <h6>Each product's stock in its base unit, broken down into its bigger units{% if store %} at {{ store.name }}{% else %} across all stores{% endif %}.</h6>
+        </div>
+    </div>
+    <div class="page-btn d-flex gap-2">
+        <a href="{% url 'stock_levels_export' 'csv' %}{% if query %}?{{ query }}{% endif %}" class="btn btn-outline-secondary"><i class="ti ti-file-type-csv me-1"></i>Export CSV</a>
+        <a href="{% url 'stock_levels_export' 'xlsx' %}{% if query %}?{{ query }}{% endif %}" class="btn btn-outline-success"><i class="ti ti-file-spreadsheet me-1"></i>Export Excel</a>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-body">
+        <form method="get" class="row g-2 align-items-end">
+            <div class="col-md-3"><label class="form-label">Search</label><input type="text" name="q" value="{{ filters.q }}" class="form-control" placeholder="Name, SKU, brand or barcode"></div>
+            <div class="col-md-2"><label class="form-label">Store</label>
+                <select name="store" class="form-select" data-search>
+                    <option value="">All stores</option>
+                    {% for s in stores %}<option value="{{ s.id }}" {% if filters.store == s.id|stringformat:"s" %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="col-md-3"><label class="form-label">Category</label>
+                <select name="category" class="form-select">
+                    <option value="">All categories</option>
+                    {% for c in categories %}<option value="{{ c.id }}" {% if filters.category == c.id|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2"><label class="form-label">Show</label>
+                <select name="show" class="form-select">
+                    {% for key, label in show_options.items %}<option value="{{ key }}" {% if filters.show == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2"><button type="submit" class="btn btn-primary w-100">Show</button></div>
+        </form>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header"><h5 class="card-title mb-0">{{ page.paginator.count }} product{{ page.paginator.count|pluralize }}</h5></div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table mb-0 align-middle">
+                <thead class="thead-light">
+                    <tr>
+                        <th>Product</th>
+                        <th class="text-end">In stock (base unit)</th>
+                        <th>In whole units</th>
+                        <th>Also counted as</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                {% for row in levels %}
+                    <tr>
+                        <td>
+                            <a href="{% url 'product_details_page' row.product.id %}" class="fw-semibold">{{ row.product.name }}</a>
+                            <small class="d-block text-muted">{{ row.product.sku }}{% if row.product.category %} &middot; {{ row.product.category.name }}{% endif %}</small>
+                        </td>
+                        <td class="text-end text-nowrap">
+                            <strong>{{ row.total.quantity|intcomma }}</strong> {{ row.total.base_name }}
+                            {% if row.is_out %}<span class="badge bg-danger ms-1">Out</span>{% elif row.is_low %}<span class="badge bg-warning text-dark ms-1">Low</span>{% endif %}
+                        </td>
+                        <td>
+                            {% if row.total.has_bigger_units %}{{ row.total.breakdown_text }}
+                            {% elif not row.units %}<span class="text-muted">No units set up</span>
+                            {% else %}<span class="text-muted">Base unit only</span>{% endif %}
+                        </td>
+                        <td>
+                            {% for unit, text in row.total.other_units %}
+                            <div>{{ text }}</div>
+                            {% empty %}<span class="text-muted">&mdash;</span>{% endfor %}
+                        </td>
+                        <td class="text-end">
+                            {% if not store and row.stores|length > 1 %}
+                            <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#stores-{{ row.product.id }}">By store ({{ row.stores|length }})</button>
+                            {% elif not store and row.stores %}<small class="text-muted">{{ row.stores.0.0.name }}</small>{% endif %}
+                        </td>
+                    </tr>
+                    {% if not store and row.stores|length > 1 %}
+                    <tr class="collapse" id="stores-{{ row.product.id }}">
+                        <td colspan="5" class="bg-light py-2">
+                            <table class="table table-sm mb-0 bg-white">
+                                <thead><tr><th>Store</th><th class="text-end">In stock</th><th>In whole units</th><th class="text-end">Reorder level</th></tr></thead>
+                                <tbody>
+                                {% for s, lvl, reorder in row.stores %}
+                                    <tr>
+                                        <td>{{ s.name }}</td>
+                                        <td class="text-end">{{ lvl.quantity|intcomma }} {{ lvl.base_name }}</td>
+                                        <td>{% if lvl.has_bigger_units %}{{ lvl.breakdown_text }}{% else %}&mdash;{% endif %}</td>
+                                        <td class="text-end {% if lvl.quantity <= reorder %}text-danger{% endif %}">{{ reorder|intcomma }}</td>
+                                    </tr>
+                                {% endfor %}
+                                </tbody>
+                            </table>
+                        </td>
+                    </tr>
+                    {% endif %}
+                {% empty %}
+                    <tr><td colspan="5" class="text-center text-muted py-4">No products match.</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    {% if page.has_other_pages %}
+    <div class="card-footer d-flex justify-content-between align-items-center">
+        <span class="text-muted">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+        <div class="btn-group">
+            {% if page.has_previous %}<a class="btn btn-outline-secondary btn-sm" href="?{% if query %}{{ query }}&{% endif %}page={{ page.previous_page_number }}">Previous</a>{% endif %}
+            {% if page.has_next %}<a class="btn btn-outline-secondary btn-sm" href="?{% if query %}{{ query }}&{% endif %}page={{ page.next_page_number }}">Next</a>{% endif %}
+        </div>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

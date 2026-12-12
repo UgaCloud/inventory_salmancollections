@@ -89,11 +89,21 @@
                                 {{ data.inventory.quantity_in_stock|intcomma }} {{ base_unit.name }}
                                 {% if data.status == 'out_of_stock' %}<span class="badge bg-danger ms-1">Out</span>
                                 {% elif data.status == 'low_stock' %}<span class="badge bg-warning ms-1">Low</span>{% endif %}
+                                {% if data.level.has_bigger_units and data.level.quantity %}<small class="d-block text-muted">= {{ data.level.breakdown_text }}</small>{% endif %}
                             </td>
                         </tr>
                         {% empty %}
                         <tr><td class="text-muted text-center">Not stocked in any store yet.</td></tr>
                         {% endfor %}
+                        {% if inventories|length > 1 %}
+                        <tr class="fw-semibold">
+                            <td>All stores</td>
+                            <td class="text-end">
+                                {{ stock_level.quantity|intcomma }} {{ base_unit.name }}
+                                {% if stock_level.has_bigger_units and stock_level.quantity %}<small class="d-block text-muted fw-normal">= {{ stock_level.breakdown_text }}</small>{% endif %}
+                            </td>
+                        </tr>
+                        {% endif %}
                     </tbody>
                 </table>
             </div>
