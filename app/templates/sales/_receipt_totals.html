@@ -1,0 +1,18 @@
+{% load humanize %}
+<table class="totals">
+    <tr class="grand"><td>TOTAL</td><td>{{ organization.currency }} {{ sale.total_amount|intcomma }}</td></tr>
+    {% if sale.vat_rate and vat_amount %}<tr class="muted"><td>VAT included ({{ sale.vat_rate|floatformat:-2 }}%)</td><td>{{ vat_amount|intcomma }}</td></tr>{% endif %}
+    {% if not is_slip %}
+        <tr><td>Paid{% if sale.payment_method %} ({{ sale.payment_method.name }}){% endif %}</td><td>{{ sale.amount_paid|intcomma }}</td></tr>
+        {% if sale.amount_received and sale.amount_received != sale.amount_paid %}<tr><td>Cash received</td><td>{{ sale.amount_received|intcomma }}</td></tr>{% endif %}
+        {% if sale.change %}<tr><td>Change</td><td>{{ sale.change|intcomma }}</td></tr>{% endif %}
+        {% if sale.balance %}<tr class="due"><td>{% if sale.customer %}Balance on account{% else %}Balance due{% endif %}</td><td>{{ sale.balance|intcomma }}</td></tr>{% endif %}
+    {% endif %}
+</table>
+{% if is_slip %}
+<div class="pay-box">
+    <div>Amount to pay</div>
+    <div class="amount">{{ organization.currency }} {{ sale.total_amount|intcomma }}</div>
+    <div class="muted">Please pay at the cashier. Items are handed over only against the cashier's receipt.</div>
+</div>
+{% endif %}

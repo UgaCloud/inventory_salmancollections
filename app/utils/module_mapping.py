@@ -98,6 +98,7 @@ MENU_MODULE_MAP = {
     'sales_update_view': 4,
     'sales_delete_view': 4,
     'cancel_sale': 4,
+    # 'sale_receipt' is checked in its view: Sales, Cashier or Dispatch
     # Cashier approval and handing the items over
     'sales_cashier': 17,
     'sales_take_payment': 17,

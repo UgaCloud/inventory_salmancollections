@@ -1,0 +1,2 @@
+{% if sale.is_cancelled %}<div class="banner">CANCELLED{% if sale.cancelled_at %} {{ sale.cancelled_at|date:"d M Y" }}{% endif %}</div>{% endif %}
+{% if copy_number %}<div class="banner">COPY &middot; printed {{ copy_number }} times</div>{% endif %}

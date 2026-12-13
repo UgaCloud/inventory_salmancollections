@@ -1,0 +1,85 @@
+{% load humanize %}
+{# Take payment for one sale: the side panel on the Cashier page, and the Take Payment page #}
+<div class="payment-panel" data-pay-total="{{ sale.total_amount|default:0 }}">
+    <div class="d-flex justify-content-between align-items-start mb-3">
+        <div>
+            <div class="text-muted fs-13">{{ sale.store.name }} &middot; recorded by {{ sale.recorded_by.get_full_name|default:sale.recorded_by.username }} at {{ sale.created_at|date:"H:i" }}</div>
+            <h5 class="mb-0">{{ sale.customer.name|default:"Walk-in customer" }}</h5>
+        </div>
+        <a href="{% url 'sales_detail' sale.pk %}" class="fs-13">#{{ sale.receipt_no }}</a>
+    </div>
+
+    {% for e in errors %}<div class="alert alert-danger py-2">{{ e }}</div>{% endfor %}
+
+    <ul class="list-group list-group-flush mb-3 pay-items">
+        {% for item in items %}
+        <li class="list-group-item px-0 d-flex justify-content-between {% if item.is_cancelled %}text-decoration-line-through text-muted{% endif %}">
+            <span>{{ item.quantity|intcomma }} {{ item.unit.name }} &times; {% if item.blend_name %}<span class="badge bg-primary me-1">Blend</span>{{ item.blend_name }}{% else %}{{ item.product.name }}{% endif %}</span>
+            <span class="text-nowrap">{{ item.amount|intcomma }}</span>
+        </li>
+        {% endfor %}
+    </ul>
+    <div class="pay-total d-flex justify-content-between align-items-baseline mb-4">
+        <span>To pay</span>
+        <strong>{{ organization.currency }} {{ sale.total_amount|intcomma }}</strong>
+    </div>
+
+    {% if sale.is_cancelled %}
+    <div class="alert alert-danger">This sale was cancelled{% if sale.cancellation_reason %}: {{ sale.cancellation_reason }}{% endif %}.</div>
+    {% elif sale.stage != 'awaiting_payment' %}
+    <div class="alert alert-info mb-0">This sale is no longer waiting for payment ({% include 'sales/_stage_badge.html' %}).</div>
+    {% else %}
+    <form method="post" action="{% url 'sales_take_payment' sale.pk %}" data-panel-form>
+        {% csrf_token %}
+        <input type="hidden" name="action" value="approve">
+        <div class="mb-3">
+            <label class="form-label">Payment method</label>
+            <div class="d-flex flex-wrap gap-2">
+                {% for m in methods %}
+                <input type="radio" class="btn-check" name="payment_method" id="pm-{{ sale.pk }}-{{ m.pk }}" value="{{ m.pk }}" autocomplete="off"
+                       {% if posted and posted.payment_method == m.pk|stringformat:"s" %}checked{% elif not posted and m.is_default %}checked{% endif %}>
+                <label class="btn btn-outline-primary" for="pm-{{ sale.pk }}-{{ m.pk }}">{{ m.name }}</label>
+                {% endfor %}
+            </div>
+        </div>
+        <div class="row g-2 mb-2">
+            <div class="col-6">
+                <label class="form-label">Amount paid</label>
+                <input type="number" min="0" step="1" name="amount_paid" class="form-control form-control-lg fw-bold text-end" data-pay-paid
+                       value="{% if posted %}{{ posted.amount_paid }}{% else %}{{ sale.total_amount }}{% endif %}">
+            </div>
+            <div class="col-6">
+                <label class="form-label">Cash received</label>
+                <input type="number" min="0" step="1" name="amount_received" class="form-control form-control-lg text-end" data-pay-received
+                       value="{% if posted %}{{ posted.amount_received }}{% else %}{{ sale.total_amount }}{% endif %}">
+            </div>
+        </div>
+        <small class="text-muted d-block mb-3">
+            {% if sale.customer %}Paying less leaves the rest on {{ sale.customer.name }}'s account{% if sale.customer.credit_limit is not None %} (credit limit {{ sale.customer.credit_limit|intcomma }}){% endif %}.
+            {% else %}A walk-in customer pays the full amount.{% endif %}
+        </small>
+        <div class="pay-summary mb-3">
+            <div><span>Change</span><strong data-pay-change>0</strong></div>
+            <div><span>Left on account</span><strong data-pay-balance>0</strong></div>
+        </div>
+        {% if credit_refused == 'admin' %}
+        <div class="form-check mb-3">
+            <input class="form-check-input" type="checkbox" name="override_credit_limit" id="override-credit-{{ sale.pk }}" value="1">
+            <label class="form-check-label text-danger" for="override-credit-{{ sale.pk }}">Allow over the credit limit</label>
+        </div>
+        {% endif %}
+        <button type="submit" class="btn btn-success btn-lg w-100">Payment received: approve</button>
+    </form>
+
+    <details class="mt-4 reject-box">
+        <summary class="text-danger">Customer did not pay? Reject the sale</summary>
+        <form method="post" action="{% url 'sales_take_payment' sale.pk %}" class="mt-2" data-panel-form
+              data-confirm="Reject sale #{{ sale.receipt_no }}? It will be cancelled and its items put back in stock.">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="reject">
+            <input type="text" name="reason" class="form-control mb-2" placeholder="Reason, e.g. customer left without paying" required>
+            <button type="submit" class="btn btn-outline-danger w-100">Reject sale</button>
+        </form>
+    </details>
+    {% endif %}
+</div>

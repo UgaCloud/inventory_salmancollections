@@ -1,0 +1,46 @@
+/* Cashier and To Dispatch queues (sales/cashier.html, sales/dispatch.html) */
+.queue-heading { font-size: 1rem; font-weight: 600; margin: 0 0 .75rem; }
+.queue-card {
+    position: relative; display: flex; flex-direction: column; height: 100%;
+    background: #fff; border: 1px solid #e6eaed; border-radius: 12px;
+    padding: 1rem 1rem 1rem 1.15rem; box-shadow: 0 1px 2px rgba(16, 24, 40, .04);
+    transition: box-shadow .2s, transform .2s;
+}
+.queue-card:hover { box-shadow: 0 6px 18px rgba(16, 24, 40, .08); transform: translateY(-1px); }
+/* Coloured edge: how long the customer has waited */
+.queue-card::before { content: ""; position: absolute; left: 0; top: 12px; bottom: 12px; width: 4px; border-radius: 0 4px 4px 0; background: var(--wait); }
+.queue-card.wait-ok { --wait: #28a745; }
+.queue-card.wait-warn { --wait: #f0ad4e; }
+.queue-card.wait-late { --wait: #dc3545; }
+.queue-card-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: .5rem; }
+.queue-receipt { font-weight: 700; font-size: .95rem; color: #212b36; }
+.wait-chip { display: inline-flex; align-items: center; gap: .35rem; font-size: .78rem; font-weight: 600; padding: .15rem .55rem; border-radius: 999px; background: color-mix(in srgb, var(--wait) 12%, #fff); color: color-mix(in srgb, var(--wait) 80%, #000); }
+.wait-chip .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--wait); }
+.wait-late .wait-chip .dot { animation: queue-pulse 1.2s infinite; }
+.queue-customer { font-weight: 600; font-size: 1.05rem; }
+.queue-meta { color: #6c757d; font-size: .8rem; }
+.queue-amount { font-size: 1.6rem; font-weight: 700; letter-spacing: -.01em; margin: .9rem 0 1rem; color: #212b36; }
+.queue-amount small { font-size: .8rem; font-weight: 600; color: #6c757d; }
+.queue-items { list-style: none; padding: 0; margin: .8rem 0 1rem; font-size: .9rem; }
+.queue-items li { padding: .3rem 0; border-bottom: 1px dashed #e6eaed; }
+.queue-items li:last-child { border-bottom: 0; }
+.queue-items .qty { display: inline-block; min-width: 4.5rem; font-weight: 700; }
+.queue-empty { text-align: center; padding: 3rem 1rem; color: #6c757d; background: #fff; border: 1px dashed #d8dde1; border-radius: 12px; }
+.queue-empty i { font-size: 2.2rem; display: block; margin-bottom: .5rem; color: #28a745; }
+.queue-empty div { font-weight: 600; color: #212b36; }
+/* A card that just arrived, and one on its way out */
+.queue-card.is-new { animation: queue-arrive 2.5s ease-out; }
+.queue-leaving { transition: opacity .35s, transform .35s; opacity: 0; transform: scale(.96); }
+@keyframes queue-arrive { 0% { box-shadow: 0 0 0 3px rgba(254, 159, 67, .65); } 100% { box-shadow: 0 1px 2px rgba(16, 24, 40, .04); } }
+@keyframes queue-pulse { 50% { opacity: .3; } }
+.queue-live { display: inline-flex; align-items: center; gap: .4rem; font-size: .8rem; color: #6c757d; }
+.queue-live .live-dot { width: 8px; height: 8px; border-radius: 50%; background: #28a745; animation: queue-pulse 2s infinite; }
+.queue-live.is-offline .live-dot { background: #adb5bd; animation: none; }
+/* Payment panel */
+.payment-offcanvas { width: 440px !important; max-width: 100%; }
+.payment-panel .pay-total { font-size: 1.1rem; border-top: 2px solid #212b36; padding-top: .6rem; }
+.payment-panel .pay-total strong { font-size: 1.5rem; }
+.payment-panel .pay-summary { background: #f6f7f9; border-radius: 10px; padding: .6rem .9rem; }
+.payment-panel .pay-summary div { display: flex; justify-content: space-between; padding: .15rem 0; }
+.payment-panel .pay-summary strong { font-size: 1.1rem; }
+.payment-panel .reject-box summary { cursor: pointer; font-size: .9rem; }

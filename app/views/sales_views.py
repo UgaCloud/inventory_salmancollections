@@ -17,7 +17,7 @@ from app.models.customers import *
 from django.core.exceptions import ValidationError
 from app.utils.utils import convert_to_base_units
 from app.services import blends as blend_service
-from app.services import sale_flow
+from app.services import receipts, sale_flow
 from app.services.notifications import user_stores
 
 @login_required
@@ -222,6 +222,7 @@ def record_sales_view(request):
                 return render(request, 'sales/record_sales.html',
                               sale_page_context(form, formset, blends_json=blends_json))
 
+            receipts.print_next_page(request, sale)          # receipt, or order slip when unpaid
             if pay_later:
                 messages.success(request, f"Sale #{sale.receipt_no} saved ({sale.total_amount:,}). "
                                           "Send the customer to the cashier to pay; the items are "
@@ -347,6 +348,8 @@ def sales_detail_view(request, pk):
         'stock_movements': stock_movements,
         'returns': sale.returns.prefetch_related('items__product', 'items__sale_item__unit'),
         'can_take_payment': sale_flow.can_take_payment(request.user),
+        'print_url': receipts.url(sale, auto=True) if receipts.can_print(sale) else None,
+        'print_label': 'Print order slip' if receipts.kind_for(sale) == 'slip' else 'Print receipt',
         'can_dispatch': (sale.stage == Sales.READY and sale_flow.can_dispatch(request.user)
                          and user_stores(request.user).filter(pk=sale.store_id).exists()),
     }

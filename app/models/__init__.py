@@ -9,3 +9,5 @@ from .accounting import *
 from .blends import *
 
 from .notifications import *
+
+from .receipts import *

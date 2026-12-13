@@ -1,0 +1,155 @@
+{% load humanize %}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% if is_slip %}Order slip{% else %}Receipt{% endif %} {{ sale.receipt_no }}</title>
+<style>
+    /* Printed from the browser: the page is the paper (Settings > Receipts) */
+    @page { {% if paper == 'a4' %}size: A4; margin: 14mm;{% else %}size: {{ paper }} auto; margin: 0;{% endif %} }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #000; font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .receipt { width: 80mm; padding: 4mm 5mm 6mm; font-size: 12px; line-height: 1.35; }
+    .paper-58mm .receipt { width: 58mm; padding: 3mm 3mm 5mm; font-size: 10.5px; }
+    .paper-a4 .receipt { width: 100%; max-width: 182mm; padding: 0; font-size: 13px; }
+    .center { text-align: center; }
+    .right { text-align: right; }
+    .muted { font-size: .9em; }
+    .rule { border-top: 1px dashed #000; margin: 2.5mm 0; }
+    .rule.solid { border-top-style: solid; }
+
+    .logo { max-width: 60%; max-height: 18mm; margin: 0 auto 1.5mm; display: block; }
+    .biz-name { font-size: 1.35em; font-weight: 800; text-transform: uppercase; letter-spacing: .02em; }
+    .motto { font-style: italic; }
+
+    .title { margin: 2.5mm 0; padding: 1.5mm; border: 1.5px solid #000; text-align: center; font-weight: 800; letter-spacing: .08em; }
+    .title small { display: block; font-weight: 600; letter-spacing: 0; }
+    .banner { margin: 2mm 0; padding: 1.2mm; text-align: center; font-weight: 800; background: #000; color: #fff; }
+
+    .meta { width: 100%; border-collapse: collapse; }
+    .meta td { padding: .3mm 0; vertical-align: top; }
+    .meta td:first-child { width: 38%; }
+
+    .line { padding: 1mm 0; }
+    .line .name { font-weight: 600; }
+    .line .calc { display: flex; justify-content: space-between; }
+    .line .contents { margin: .5mm 0 0 3mm; font-size: .9em; }
+
+    .totals { width: 100%; border-collapse: collapse; }
+    .totals td { padding: .4mm 0; }
+    .totals td:last-child { text-align: right; white-space: nowrap; }
+    .totals .grand td { font-size: 1.3em; font-weight: 800; padding: 1.2mm 0; }
+    .totals .due td { font-weight: 800; }
+
+    .pay-box { margin: 3mm 0; padding: 2mm; border: 2px solid #000; text-align: center; }
+    .pay-box .amount { font-size: 1.7em; font-weight: 800; }
+
+    .barcode { display: block; width: 100%; max-width: 62mm; height: 12mm; margin: 2mm auto 0; }
+    .footer { white-space: pre-line; }
+
+    /* A4: business and sale side by side, lines as a table */
+    .a4-head { display: flex; justify-content: space-between; gap: 10mm; align-items: flex-start; }
+    .a4-head .biz { text-align: left; }
+    .a4-head .logo { margin: 0 0 2mm; max-height: 22mm; }
+    .a4-head .doc { text-align: right; min-width: 70mm; }
+    .a4-head .doc .title { text-align: right; border: 0; padding: 0; font-size: 1.8em; margin: 0 0 2mm; }
+    .items { width: 100%; border-collapse: collapse; margin: 5mm 0 3mm; }
+    .items th { text-align: left; border-bottom: 2px solid #000; padding: 1.5mm 1mm; }
+    .items td { border-bottom: 1px solid #bbb; padding: 1.5mm 1mm; vertical-align: top; }
+    .items .num { text-align: right; white-space: nowrap; }
+    .a4-totals { width: 75mm; margin-left: auto; }
+
+    /* On screen: a paper preview with buttons */
+    @media screen {
+        body { background: #e9ecef; }
+        .receipt { background: #fff; margin: 0 auto 24px; box-shadow: 0 2px 12px rgba(0,0,0,.15); }
+        .paper-a4 .receipt { padding: 14mm; max-width: 210mm; }
+        .toolbar { position: sticky; top: 0; display: flex; justify-content: center; gap: 8px; padding: 12px; background: #e9ecef; }
+        .toolbar button { font: inherit; font-size: 14px; padding: 8px 16px; border-radius: 6px; border: 1px solid #adb5bd; background: #fff; cursor: pointer; }
+        .toolbar button.primary { background: #fe9f43; border-color: #fe9f43; color: #fff; font-weight: 600; }
+        .toolbar select { font: inherit; font-size: 14px; padding: 7px; border-radius: 6px; }
+    }
+    @media print { .toolbar { display: none; } }
+</style>
+</head>
+<body class="paper-{{ paper }}">
+<div class="toolbar">
+    <button type="button" class="primary" onclick="window.print()">Print</button>
+    <select onchange="location.search = '?paper=' + this.value{% if is_slip %} + '&kind=slip'{% endif %}" aria-label="Paper">
+        <option value="80mm" {% if paper == '80mm' %}selected{% endif %}>80 mm roll</option>
+        <option value="58mm" {% if paper == '58mm' %}selected{% endif %}>58 mm roll</option>
+        <option value="a4" {% if paper == 'a4' %}selected{% endif %}>A4 page</option>
+    </select>
+    <button type="button" onclick="window.close(); history.back();">Close</button>
+</div>
+
+<div class="receipt">
+{% if paper == 'a4' %}
+    {# ── A4 ─────────────────────────────────────────────────── #}
+    <div class="a4-head">
+        <div class="biz">
+            {% if settings.receipt_show_logo and settings.organization_logo %}<img class="logo" src="{{ settings.organization_logo.url }}" alt="">{% endif %}
+            {% if settings.organization_name and settings.organization_name != "None" %}<div class="biz-name">{{ settings.organization_name }}</div>{% endif %}
+            {% if settings.organization_motto %}<div class="motto">{{ settings.organization_motto }}</div>{% endif %}
+            {% include 'sales/_receipt_contacts.html' %}
+        </div>
+        <div class="doc">
+            <div class="title">{% if is_slip %}ORDER SLIP{% else %}RECEIPT{% endif %}</div>
+            <table class="meta">{% include 'sales/_receipt_meta.html' %}</table>
+        </div>
+    </div>
+    {% include 'sales/_receipt_banners.html' %}
+    <table class="items">
+        <thead><tr><th>#</th><th>Item</th><th class="num">Quantity</th><th class="num">Price</th><th class="num">Amount</th></tr></thead>
+        <tbody>
+        {% for item in lines %}
+            <tr>
+                <td>{{ forloop.counter }}</td>
+                <td>{% if item.is_blend %}{{ item.blend_name|default:"Blend" }}<div class="muted">{% for ing in item.blend_ingredients.all %}{{ ing.quantity }} {{ ing.unit }} {{ ing.product.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</div>{% else %}{{ item.product.name }}{% endif %}</td>
+                <td class="num">{{ item.quantity|intcomma }} {{ item.unit.name }}</td>
+                <td class="num">{{ item.sale_price|intcomma }}</td>
+                <td class="num">{{ item.amount|intcomma }}</td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    <div class="a4-totals">{% include 'sales/_receipt_totals.html' %}</div>
+    <div class="rule solid"></div>
+    <div class="center">{{ barcode|safe }}<div>{{ sale.receipt_no }}</div></div>
+{% else %}
+    {# ── Thermal roll ───────────────────────────────────────── #}
+    <div class="center">
+        {% if settings.receipt_show_logo and settings.organization_logo %}<img class="logo" src="{{ settings.organization_logo.url }}" alt="">{% endif %}
+        {% if settings.organization_name and settings.organization_name != "None" %}<div class="biz-name">{{ settings.organization_name }}</div>{% endif %}
+        {% if settings.organization_motto %}<div class="motto">{{ settings.organization_motto }}</div>{% endif %}
+        {% include 'sales/_receipt_contacts.html' %}
+    </div>
+    <div class="title">{% if is_slip %}ORDER SLIP<small>Not a receipt: pay at the cashier</small>{% else %}RECEIPT{% endif %}</div>
+    {% include 'sales/_receipt_banners.html' %}
+    <table class="meta">{% include 'sales/_receipt_meta.html' %}</table>
+    <div class="rule"></div>
+    {% for item in lines %}
+    <div class="line">
+        <div class="name">{% if item.is_blend %}{{ item.blend_name|default:"Blend" }}{% else %}{{ item.product.name }}{% endif %}</div>
+        {% if item.is_blend %}<div class="contents">{% for ing in item.blend_ingredients.all %}{{ ing.quantity }} {{ ing.unit }} {{ ing.product.name }}<br>{% endfor %}</div>{% endif %}
+        <div class="calc"><span>{{ item.quantity|intcomma }} {{ item.unit.name }} &times; {{ item.sale_price|intcomma }}</span><span>{{ item.amount|intcomma }}</span></div>
+    </div>
+    {% endfor %}
+    <div class="rule"></div>
+    {% include 'sales/_receipt_totals.html' %}
+    <div class="rule"></div>
+    <div class="center">{{ barcode|safe }}<div>{{ sale.receipt_no }}</div></div>
+{% endif %}
+
+    {% if settings.receipt_footer %}<div class="rule"></div><div class="center footer">{{ settings.receipt_footer }}</div>{% endif %}
+    <div class="center muted" style="margin-top: 2mm;">Printed {{ printed_at|date:"d M Y H:i" }} by {{ request.user.get_full_name|default:request.user.username }}</div>
+</div>
+
+{% if auto %}
+<script>
+    // Opened to print (after saving or paying, or from a Print button): print once it has loaded
+    window.addEventListener('load', () => setTimeout(() => window.print(), 150));
+</script>
+{% endif %}
+</body>
+</html>

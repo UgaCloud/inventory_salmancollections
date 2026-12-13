@@ -106,6 +106,7 @@
 
     <!-- Main CSS -->
     <link rel="stylesheet" href="{% static 'assets/css/style.css' %}" />
+    <link rel="stylesheet" href="{% static 'assets/css/org-logo.css' %}" />
   </head>
 
   <body class="menu-horizontal">
@@ -118,13 +119,13 @@
           <div class="header-left active">
          
             <a href="{% url 'index_page' %}" class="logo logo-normal">
-              <img src="{{organization.logo.url}}" alt="Img" />
+              {% include 'basic/_logo.html' with css='header-logo' %}
             </a>
             <a href="{% url 'index_page' %}" class="logo logo-white">
-              <img src="{% static 'assets/img/logo-white.svg' %}" alt="Img" />
+              {% include 'basic/_logo.html' with css='header-logo' %}
             </a>
             <a href="{% url 'index_page' %}" class="logo-small">
-              <img src="{% static 'assets/img/logo-small.png' %}" alt="Img" />
+              {% include 'basic/_logo.html' with css='header-logo-small' %}
             </a>
           </div>
           <!-- /Logo -->
@@ -668,6 +669,12 @@
 
           {% endfor %} {% endif %}
           <!-- /Messages -->
+
+          {% with print_link=pending_receipt %}{% if print_link %}
+          <!-- Prints the receipt of the sale just saved or paid (app/services/receipts.py) -->
+          <iframe src="{{ print_link }}" title="Receipt" aria-hidden="true" tabindex="-1"
+                  style="position:absolute;width:0;height:0;border:0;left:-9999px;"></iframe>
+          {% endif %}{% endwith %}
 
           <!-- Low stock reminder: once a day (app.context_processors.restock_banner) -->
           {% with banner=restock_banner %}{% if banner %}

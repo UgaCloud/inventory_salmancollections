@@ -155,6 +155,12 @@
                                 <td>{{ sale.recorded_by.get_full_name|default:sale.recorded_by.username }}</td>
                                 <td class="action-table-data">
                                     <div class="edit-delete-action">
+                                        {% if sale.stage != 'awaiting_payment' or organization.order_slips %}
+                                        <a class="me-2 p-2" href="{% url 'sale_receipt' sale.id %}?auto=1" target="_blank" rel="noopener"
+                                           title="{% if sale.stage == 'awaiting_payment' %}Print order slip{% else %}Print receipt{% endif %}">
+                                            <i class="ti ti-printer fs-16"></i>
+                                        </a>
+                                        {% endif %}
                                         <a class="me-2 edit-icon p-2" href="{% url 'sales_detail' sale.id %}" title="View Details">
                                             <i data-feather="eye" class="feather-eye"></i>
                                         </a>

@@ -25,9 +25,11 @@
                     </form>
                 </li>
                 {% endif %}
+                {% if print_url %}
                 <li>
-                    <button type="submit" class="btn btn-primary">Print <i class="ti ti-print"></i></button>
+                    <a href="{{ print_url }}" target="_blank" rel="noopener" class="btn btn-primary btn-text">{{ print_label }} <i class="ti ti-printer ms-1"></i></a>
                 </li>
+                {% endif %}
                 <li>
                     <style>
                         /* the theme sizes links in this bar as 35px icon squares */

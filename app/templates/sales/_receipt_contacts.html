@@ -1,0 +1,5 @@
+{% with s=settings %}
+{% if s.address and s.address != 'None' %}<div>{{ s.address }}{% if s.city %}, {{ s.city }}{% endif %}</div>{% endif %}
+{% if s.mobile or s.office_phone_number1 or s.office_phone_number2 %}<div>Tel: {% firstof s.mobile s.office_phone_number1 %}{% if s.office_phone_number2 %} / {{ s.office_phone_number2 }}{% elif s.mobile and s.office_phone_number1 %} / {{ s.office_phone_number1 }}{% endif %}</div>{% endif %}
+{% if s.vat_registered and s.tin %}<div>TIN: {{ s.tin }}</div>{% endif %}
+{% endwith %}

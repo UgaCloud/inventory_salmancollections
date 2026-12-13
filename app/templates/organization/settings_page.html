@@ -52,6 +52,8 @@
                                 <p class="text-muted fs-13">Selling prices include VAT. The VAT rate in force when a sale is made is the one used for it.</p>
                             {% elif s.key == 'stock' %}
                                 <p class="text-muted fs-13">The reorder level decides when a product shows as <strong>Low</strong> on Stock Levels and in the notifications.</p>
+                            {% elif s.key == 'receipts' %}
+                                <p class="text-muted fs-13">Receipts print from the browser on any printer with a driver: an 80 or 58 mm thermal roll printer, or an ordinary A4 printer. The business name, logo, address, phone numbers and TIN come from Company profile. Reprints are marked COPY.</p>
                             {% elif s.key == 'notifications' %}
                                 <p class="text-muted fs-13">What the bell in the header alerts people about. Each person only sees alerts for their own stores and the parts of the system their role opens.</p>
                             {% endif %}

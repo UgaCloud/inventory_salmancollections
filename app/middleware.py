@@ -43,10 +43,12 @@ class SessionTimeoutMiddleware:
                 # Redirect to login page with timeout message
                 return redirect(f"{reverse('login')}?timeout=1")
             
-            # Update last activity time. The header bell refreshes itself every
-            # minute: that is not the person being active, so it must not keep
-            # an idle session alive.
-            if request.path != reverse('notification_feed'):
+            # Update last activity time. The header bell and the sales queues
+            # refresh themselves: that is not the person being active, so it
+            # must not keep an idle session alive.
+            background = (request.path == reverse('notification_feed')
+                          or request.headers.get('X-Background-Refresh') == '1')
+            if not background:
                 request.session['last_activity'] = current_time
             
             # Add timeout warning if within the configured warning threshold

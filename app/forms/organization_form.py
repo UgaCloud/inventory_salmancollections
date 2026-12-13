@@ -1,4 +1,5 @@
 from django.core.exceptions import ValidationError
+from django import forms
 from django.forms import BooleanField, ModelForm
 from app.models.organization import *
 
@@ -94,10 +95,18 @@ class NotificationSettingsForm(ModelForm):
         return cleaned
 
 
+class ReceiptSettingsForm(ModelForm):
+    class Meta:
+        model = OrganizationSetting
+        fields = ("receipt_paper", "receipt_show_logo", "receipt_auto_print", "order_slips", "receipt_footer")
+        widgets = {"receipt_footer": forms.Textarea(attrs={"rows": 3})}
+
+
 SETTINGS_SECTIONS = {
     # key: (tab label, form class, icon)
     'company': ('Company profile', CompanyProfileForm, 'ti-building'),
     'sales': ('Sales', SalesSettingsForm, 'ti-shopping-cart'),
+    'receipts': ('Receipts', ReceiptSettingsForm, 'ti-printer'),
     'tax': ('Tax (VAT)', TaxSettingsForm, 'ti-receipt-tax'),
     'stock': ('Stock', StockSettingsForm, 'ti-packages'),
     'notifications': ('Notifications', NotificationSettingsForm, 'ti-bell'),

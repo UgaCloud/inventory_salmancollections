@@ -47,6 +47,27 @@ def ready(stores):
             .select_related('customer', 'store', 'recorded_by', 'approved_by').order_by('approved_at', 'created_at'))
 
 
+def with_waiting_time(sales, since='created_at', now=None):
+    """
+    Each sale with how long it has waited (wait_text, e.g. "12 min") and how
+    urgent that is (wait_level: ok under 5 minutes, warn under 15, late).
+    """
+    now = now or timezone.now()
+    sales = list(sales)
+    for sale in sales:
+        start = getattr(sale, since) or sale.created_at
+        minutes = max(0, int((now - start).total_seconds() // 60))
+        sale.wait_minutes = minutes
+        sale.wait_level = 'ok' if minutes < 5 else 'warn' if minutes < 15 else 'late'
+        if minutes < 1:
+            sale.wait_text = 'just now'
+        elif minutes < 60:
+            sale.wait_text = f'{minutes} min'
+        else:
+            sale.wait_text = f'{minutes // 60} h {minutes % 60} min'
+    return sales
+
+
 def payment_problem(sale, amount_paid, method):
     """Why this payment can't approve the sale (credit limits are checked by the view), else None."""
     if sale.is_cancelled:

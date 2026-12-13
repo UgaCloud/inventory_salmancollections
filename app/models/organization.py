@@ -39,6 +39,21 @@ class OrganizationSetting(SingletonModel):
         help_text='The sales person records the sale without payment; a cashier receives the money and '
                   'approves it; only then are the items handed over (marked dispatched). Stock is held '
                   'from the moment the sale is recorded and goes back if the cashier rejects it.')
+    # Receipts (app/services/receipts.py), printed from the browser
+    RECEIPT_PAPER_CHOICES = [('80mm', '80 mm roll (thermal)'), ('58mm', '58 mm roll (thermal)'), ('a4', 'A4 page')]
+    receipt_paper = models.CharField(max_length=5, choices=RECEIPT_PAPER_CHOICES, default='80mm',
+                                     verbose_name='Paper', help_text='The paper in the receipt printer.')
+    receipt_footer = models.TextField(blank=True, default='Thank you for shopping with us.',
+                                      verbose_name='Message at the bottom',
+                                      help_text='For example a thank-you note or the returns policy.')
+    receipt_show_logo = models.BooleanField(default=True, verbose_name='Show the logo')
+    receipt_auto_print = models.BooleanField(
+        default=True, verbose_name='Print automatically',
+        help_text='Open the print window as soon as a sale is saved, or paid at the cashier.')
+    order_slips = models.BooleanField(
+        default=True, verbose_name='Order slips',
+        help_text='With the cashier step on: the sales person prints a slip ("not a receipt, pay at the '
+                  'cashier") for the customer to take to the cashier.')
     # VAT: selling prices include VAT; it is taken out of each sale at the
     # rate in force when the sale is made (app/services/vat.py)
     vat_registered = models.BooleanField(

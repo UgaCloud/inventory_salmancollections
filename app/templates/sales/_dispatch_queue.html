@@ -1,0 +1,51 @@
+{% load humanize %}
+<div data-queue-count="{{ ready|length }}"></div>
+<h5 class="queue-heading">
+    Ready to dispatch <span class="badge bg-info">{{ ready|length }}</span>
+    {% if waiting_count %}<small class="text-muted fw-normal ms-2">{{ waiting_count }} more still paying at the cashier</small>{% endif %}
+</h5>
+<div class="row g-3 mb-4">
+{% for sale in ready %}
+    <div class="col-xxl-3 col-xl-4 col-md-6" data-sale-id="{{ sale.pk }}">
+        <div class="queue-card wait-{{ sale.wait_level }}">
+            <div class="queue-card-top">
+                <a href="{% url 'sales_detail' sale.pk %}" class="queue-receipt">#{{ sale.receipt_no }}</a>
+                <span class="wait-chip" title="Paid at {{ sale.approved_at|date:'H:i' }}"><span class="dot"></span>{{ sale.wait_text }}</span>
+            </div>
+            <div class="queue-customer">{{ sale.customer.name|default:"Walk-in" }}</div>
+            <div class="queue-meta">Paid to {{ sale.approved_by.get_full_name|default:sale.approved_by.username }} &middot; {{ sale.store.name }}</div>
+            <ul class="queue-items">
+                {% for item in sale.items.all %}{% if not item.blend_parent_id and not item.is_cancelled %}
+                <li><span class="qty">{{ item.quantity|intcomma }} {{ item.unit.name }}</span> {% if item.blend_name %}{{ item.blend_name }} <span class="badge bg-primary">Blend</span>{% else %}{{ item.product.name }}{% endif %}</li>
+                {% endif %}{% endfor %}
+            </ul>
+            <form method="post" action="{% url 'sales_mark_dispatched' sale.pk %}" class="mt-auto" data-dispatch-form
+                  data-confirm="Hand over the items of sale #{{ sale.receipt_no }}?">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-primary w-100"><i class="ti ti-truck-delivery me-1"></i>Mark dispatched</button>
+            </form>
+        </div>
+    </div>
+{% empty %}
+    <div class="col-12">
+        <div class="queue-empty"><i class="ti ti-package"></i><div>Nothing waiting to be handed over.</div><small>Paid sales appear here by themselves.</small></div>
+    </div>
+{% endfor %}
+</div>
+
+{% if dispatched_today %}
+<div class="card">
+    <div class="card-header"><h5 class="card-title mb-0">Dispatched today</h5></div>
+    <div class="card-body p-0">
+        <table class="table mb-0">
+            <thead class="thead-light"><tr><th>Receipt</th><th>Customer</th><th>Time</th><th>By</th></tr></thead>
+            <tbody>
+            {% for sale in dispatched_today %}
+                <tr><td><a href="{% url 'sales_detail' sale.pk %}">{{ sale.receipt_no }}</a></td><td>{{ sale.customer.name|default:"Walk-in" }}</td>
+                    <td>{{ sale.dispatched_at|date:"H:i" }}</td><td>{{ sale.dispatched_by.get_full_name|default:sale.dispatched_by.username }}</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}

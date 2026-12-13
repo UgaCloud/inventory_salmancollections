@@ -412,8 +412,8 @@
                                 <!-- Purchase Order Items -->
                                 <div class="card">
                                     <div class="card-header bg-light d-flex justify-content-between align-items-center">
-                                        <h5 class="mb-0">Order Items</h5>
-                                        <button type="button" class="btn btn-sm btn-outline-primary" id="add-item-btn">
+                                        <h5 class="mb-0">Order Items <span class="badge bg-light text-dark border ms-1 po-item-count">0</span></h5>
+                                        <button type="button" class="btn btn-sm btn-outline-primary add-item-trigger" id="add-item-btn">
                                             <i class="ti ti-circle-plus me-1"></i> Add Item
                                         </button>
                                     </div>
@@ -422,10 +422,25 @@
                                         <div id="items-formset-container">
                                             <!-- Forms will be added here dynamically -->
                                         </div>
+                                        <!-- At the end of a long list too, so there is no scrolling back up -->
+                                        <button type="button" class="btn po-add-another w-100 add-item-trigger">
+                                            <i class="ti ti-circle-plus me-1"></i> Add another item
+                                        </button>
+                                        <div class="form-text text-center mt-1">Tip: press Enter in the last item's Unit Cost to add the next item.</div>
                                     </div>
                                 </div>
                             </div>
-                            <div class="modal-footer">
+                            <div class="modal-footer po-footer">
+                                <div class="d-flex align-items-center gap-3 me-auto flex-wrap">
+                                    <button type="button" class="btn btn-outline-primary add-item-trigger">
+                                        <i class="ti ti-circle-plus me-1"></i> Add Item
+                                    </button>
+                                    <div class="po-summary">
+                                        <span class="po-item-count">0</span> <span class="po-item-word">items</span>
+                                        <span class="mx-2 text-muted">&middot;</span>
+                                        Total <strong>UGX <span id="po-items-total">0</span></strong>
+                                    </div>
+                                </div>
                                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
                                 <button type="submit" class="btn btn-primary" id="submit-form">Create Purchase Order</button>
                             </div>
@@ -1091,10 +1106,10 @@ document.addEventListener('DOMContentLoaded', function() {
         
         return `
         <div class="item-form card mb-3" data-index="${index}" data-item-id="${itemId}">
-            <div class="card-body">
+            <div class="card-body py-2">
                 <div class="row">
                     <!-- Product Field with Search -->
-                    <div class="col-md-3 mb-3">
+                    <div class="col-md-4 mb-2">
                         <label for="id_items-${index}-product" class="form-label">
                             Product <span class="text-danger">*</span>
                         </label>
@@ -1123,7 +1138,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     </div>
                     
                     <!-- Unit Field with Search -->
-                    <div class="col-md-2 mb-3">
+                    <div class="col-md-2 mb-2">
                         <label for="id_items-${index}-unit" class="form-label">
                             Unit <span class="text-danger">*</span>
                         </label>
@@ -1153,7 +1168,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     </div>
                     
                     <!-- Quantity Field -->
-                    <div class="col-md-2 mb-3">
+                    <div class="col-md-1 mb-2">
                         <label for="id_items-${index}-quantity" class="form-label">
                             Quantity <span class="text-danger">*</span>
                         </label>
@@ -1165,7 +1180,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     </div>
                     
                     <!-- Unit Cost Field -->
-                    <div class="col-md-2 mb-3">
+                    <div class="col-md-2 mb-2">
                         <label for="id_items-${index}-unit_cost" class="form-label">
                             Unit Cost <span class="text-danger">*</span>
                         </label>
@@ -1174,10 +1189,11 @@ document.addEventListener('DOMContentLoaded', function() {
                                class="form-control price-input" 
                                value="${unitCost}" 
                                min="0" step="0.01" required>
+                        <div class="form-text text-end po-line-total"></div>
                     </div>
                     
                     <!-- Expiry Date Field -->
-                    <div class="col-md-2 mb-3">
+                    <div class="col-md-2 mb-2">
                         <label for="id_items-${index}-expiry_date" class="form-label">
                             Expiry Date
                         </label>
@@ -1187,9 +1203,9 @@ document.addEventListener('DOMContentLoaded', function() {
                                value="${expiryDate}">
                     </div>
                     
-                    <!-- Delete Checkbox -->
-                    <div class="col-md-1 mb-3 d-flex align-items-center">
-                        <div class="form-check mt-4">
+                    <!-- Delete Checkbox (set by the trash button) -->
+                    <div class="d-none">
+                        <div class="form-check">
                             <input type="checkbox" name="items-${index}-DELETE" 
                                    id="id_items-${index}-DELETE" 
                                    class="form-check-input">
@@ -1201,7 +1217,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     
                     <!-- Remove Button -->
                     <div class="col-md-1 d-flex align-items-end">
-                        <button type="button" class="btn btn-sm btn-outline-danger remove-item-btn mb-3">
+                        <button type="button" class="btn btn-sm btn-outline-danger remove-item-btn mb-2" title="Remove this item">
                             <i class="ti ti-trash"></i>
                         </button>
                     </div>
@@ -1442,22 +1458,66 @@ document.addEventListener('DOMContentLoaded', function() {
         console.log('Reset to create mode');
     }
     
-    // Add new item form
-    if (addItemBtn) {
-        addItemBtn.addEventListener('click', function() {
-            const newFormHtml = createEmptyFormTemplate(formIndex);
-            const tempDiv = document.createElement('div');
-            tempDiv.innerHTML = newFormHtml.trim();
-            const newFormElement = tempDiv.firstChild;
-            formsetContainer.appendChild(newFormElement);
-            
-            formIndex++;
-            if (totalForms) {
-                totalForms.value = formIndex;
-            }
-            console.log(`Added new form, TOTAL_FORMS now: ${totalForms?.value}`);
-        });
+    // Add new item form (header, end of the list and footer buttons, Enter in the last cost)
+    function addItem() {
+        const newFormHtml = createEmptyFormTemplate(formIndex);
+        const tempDiv = document.createElement('div');
+        tempDiv.innerHTML = newFormHtml.trim();
+        const newFormElement = tempDiv.firstChild;
+        formsetContainer.appendChild(newFormElement);
+
+        formIndex++;
+        if (totalForms) {
+            totalForms.value = formIndex;
+        }
+        // Bring the new item into view and open its product search, ready to type
+        newFormElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const picker = newFormElement.querySelector('.dropdown-search-input[data-filter^="product-"]');
+        setTimeout(() => toggleDropdown(picker), 250);
+        updateItemsSummary();
     }
+    document.querySelectorAll('.add-item-trigger').forEach(btn => btn.addEventListener('click', addItem));
+
+    // Enter in the last item's unit cost adds the next item; elsewhere in an item it moves on, not submits
+    formsetContainer.addEventListener('keydown', function(e) {
+        if (e.key !== 'Enter' || !e.target.matches('input')) return;
+        if (e.target.classList.contains('dropdown-search-field')) return;
+        e.preventDefault();
+        const rows = [...formsetContainer.querySelectorAll('.item-form')].filter(r => r.style.display !== 'none');
+        const row = e.target.closest('.item-form');
+        if (e.target.classList.contains('price-input') && row === rows[rows.length - 1]) {
+            addItem();
+            return;
+        }
+        const fields = [...row.querySelectorAll('input.form-control')];
+        const next = fields[fields.indexOf(e.target) + 1];
+        if (next) next.focus();
+    });
+
+    // Item count, each line's total and the order total, kept up to date
+    const money = n => Math.round(n).toLocaleString('en-US');
+    function updateItemsSummary() {
+        let count = 0, total = 0;
+        formsetContainer.querySelectorAll('.item-form').forEach(row => {
+            if (row.style.display === 'none') return;
+            count++;
+            const qty = parseFloat(row.querySelector('.quantity-input')?.value) || 0;
+            const cost = parseFloat(row.querySelector('.price-input')?.value) || 0;
+            const line = qty * cost;
+            total += line;
+            setText(row.querySelector('.po-line-total'), line ? '= ' + money(line) : '');
+        });
+        document.querySelectorAll('.po-item-count').forEach(el => setText(el, String(count)));
+        document.querySelectorAll('.po-item-word').forEach(el => setText(el, count === 1 ? 'item' : 'items'));
+        setText(document.getElementById('po-items-total'), money(total));
+    }
+    // Writes only real changes, so the watcher below doesn't see its own updates and loop
+    function setText(el, text) {
+        if (el && el.textContent !== text) el.textContent = text;
+    }
+    formsetContainer.addEventListener('input', updateItemsSummary);
+    // Rows added or removed by any code path (editing an order loads its rows)
+    new MutationObserver(updateItemsSummary).observe(formsetContainer, { childList: true, attributes: true, attributeFilter: ['style'], subtree: true });
     
     // Handle product selection change (for backward compatibility)
     formsetContainer.addEventListener('change', function(e) {
@@ -1913,10 +1973,40 @@ document.addEventListener('DOMContentLoaded', function() {
 }
 
 /* Your original modal styles */
+#items-formset-container { counter-reset: po-item; }
 .item-form {
     transition: all 0.3s ease;
     border-left: 3px solid #0d6efd;
+    counter-increment: po-item;
+    position: relative;
 }
+/* Item number on the left edge */
+.item-form::before {
+    content: counter(po-item);
+    position: absolute;
+    left: -11px;
+    top: 12px;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    border-radius: 10px;
+    background: #0d6efd;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 20px;
+    text-align: center;
+    z-index: 1;
+}
+.item-form .form-label { margin-bottom: .25rem; font-size: 13px; }
+.po-line-total { min-height: 1em; font-weight: 600; }
+.po-add-another {
+    border: 1px dashed #0d6efd;
+    color: #0d6efd;
+    background: rgba(13, 110, 253, .03);
+}
+.po-add-another:hover { background: rgba(13, 110, 253, .08); color: #0d6efd; }
+.po-footer .po-summary { font-size: 14px; }
 
 .item-form:hover {
     background-color: rgba(13, 110, 253, 0.02);

@@ -358,3 +358,22 @@ def restock_banner(request):
         return result['value']
 
     return {'restock_banner': banner}
+
+
+def pending_receipt(request):
+    """
+    A receipt to print by itself on this page (after a sale is saved or
+    paid; app/services/receipts.py). Worked out when base.html asks, so a
+    page that doesn't show it doesn't use it up.
+    """
+    if not getattr(request, 'user', None) or not request.user.is_authenticated:
+        return {}
+    result = {}
+
+    def link():
+        if 'value' not in result:
+            from app.services.receipts import pending_print
+            result['value'] = pending_print(request)
+        return result['value']
+
+    return {'pending_receipt': link}

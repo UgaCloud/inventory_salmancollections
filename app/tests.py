@@ -4344,7 +4344,11 @@ class SettingsPageTests(TestCase):
         self.assertEqual(page.status_code, 200)
         self.assertEqual(page.context['active'], 'stock')
         self.assertEqual([s['key'] for s in page.context['sections']],
-                         ['company', 'sales', 'tax', 'stock', 'notifications'])
+                         ['company', 'sales', 'receipts', 'tax', 'stock', 'notifications'])
+        self.save('receipts', receipt_paper='58mm', receipt_footer='No refunds after 7 days.', order_slips='on')
+        config = self.config()
+        self.assertEqual((config.receipt_paper, config.receipt_footer, config.order_slips, config.receipt_auto_print),
+                         ('58mm', 'No refunds after 7 days.', True, False))
         r = self.save('tax', vat_registered='on', vat_rate='18', tin='1000123456')
         self.assertRedirects(r, reverse('settings_page') + '?tab=tax', fetch_redirect_response=False)
         self.save('sales', enable_blends='on')
@@ -4696,6 +4700,104 @@ class SalesApprovalTests(TestCase):
         self.client.force_login(manager)
         self.assertEqual(set(listed()), {mine.pk, theirs.pk})
 
+    def test_queues_as_cards_with_side_panel_and_in_place_actions(self):
+        import time
+        from datetime import timedelta
+        xhr = {'HTTP_X_REQUESTED_WITH': 'XMLHttpRequest'}
+        sale = self.record(10)
+        Sales.objects.filter(pk=sale.pk).update(created_at=timezone.now() - timedelta(minutes=20))
+        self.client.force_login(self.cashier)
+
+        # The queue's cards, and just the cards when refreshing
+        page = self.client.get(reverse('sales_cashier'))
+        card = page.context['waiting'][0]
+        self.assertEqual((card.pk, card.item_count, card.wait_level, card.wait_text), (sale.pk, 1, 'late', '20 min'))
+        part = self.client.get(reverse('sales_cashier'), {'part': 'queue'}, HTTP_X_BACKGROUND_REFRESH='1')
+        self.assertTemplateUsed(part, 'sales/_cashier_queue.html')
+        self.assertNotContains(part, '<html')
+
+        # The side panel, a refusal shown in it, then the payment
+        url = reverse('sales_take_payment', args=[sale.pk])
+        panel = self.client.get(url, **xhr).json()
+        self.assertFalse(panel['ok'])
+        self.assertIn('data-panel-form', panel['html'])
+        r = self.client.post(url, {'payment_method': self.cash.pk, 'amount_paid': 4000, 'amount_received': 4000}, **xhr).json()
+        self.assertIn('must pay the full', r['html'])
+        r = self.client.post(url, {'payment_method': self.cash.pk, 'amount_paid': 10000, 'amount_received': 20000}, **xhr).json()
+        self.assertTrue(r['ok'])
+        self.assertIn('Give change: 10,000', r['message'])
+
+        # Dispatch in place
+        self.client.force_login(self.dispatcher)
+        self.assertEqual([s.pk for s in self.client.get(reverse('sales_dispatch'), {'part': 'queue'}).context['ready']],
+                         [sale.pk])
+        r = self.client.post(reverse('sales_mark_dispatched', args=[sale.pk]), **xhr).json()
+        self.assertTrue(r['ok'])
+        r = self.client.post(reverse('sales_mark_dispatched', args=[sale.pk]), **xhr).json()
+        self.assertFalse(r['ok'])                                                         # already dispatched
+
+        # Background refreshes don't keep an idle session alive
+        session = self.client.session
+        session['last_activity'] = time.time() - 120
+        session.save()
+        self.client.get(reverse('sales_dispatch'), {'part': 'queue'}, HTTP_X_BACKGROUND_REFRESH='1')
+        self.assertLess(self.client.session['last_activity'], time.time() - 100)
+
+    def test_order_slip_then_receipt_then_copies(self):
+        from app.models.receipts import SalePrint
+        xhr = {'HTTP_X_REQUESTED_WITH': 'XMLHttpRequest'}
+        sale = self.record(10)
+        receipt = reverse('sale_receipt', args=[sale.pk])
+
+        # Saving prints the order slip on the next page, once
+        page = self.client.get(reverse('sales_detail', args=[sale.pk]))
+        self.assertContains(page, f'src="{receipt}?kind=slip&amp;auto=1"')
+        self.assertNotContains(self.client.get(reverse('sales_detail', args=[sale.pk])), 'title="Receipt"')
+        slip = self.client.get(receipt)                                                   # unpaid: a slip whatever asked
+        self.assertTrue(slip.context['is_slip'])
+        self.assertContains(slip, 'Not a receipt: pay at the cashier')
+        self.assertContains(slip, '<svg class="barcode"')
+
+        # Paying prints the receipt from the cashier's queue
+        self.client.force_login(self.cashier)
+        r = self.client.post(reverse('sales_take_payment', args=[sale.pk]),
+                             {'payment_method': self.cash.pk, 'amount_paid': 10000, 'amount_received': 20000}, **xhr).json()
+        self.assertEqual(r['print_url'], f'{receipt}?auto=1')
+        first = self.client.get(receipt)
+        self.assertFalse(first.context['is_slip'])
+        self.assertEqual(first.context['copy_number'], 0)
+        self.assertContains(first, 'Change')
+        self.assertNotContains(first, 'COPY')
+        again = self.client.get(receipt, {'paper': 'a4'})
+        self.assertContains(again, 'COPY &middot; printed 2 times')
+        self.assertContains(again, 'class="items"')
+        self.assertEqual(list(sale.prints.values_list('kind', flat=True)), ['slip', 'receipt', 'receipt'])
+
+        # Dispatchers may print (to check), others without Sales/Cashier/Dispatch may not
+        self.client.force_login(self.dispatcher)
+        self.assertEqual(self.client.get(receipt).status_code, 200)
+        self.client.force_login(self.user_with('clerk', 2))
+        self.assertEqual(self.client.get(receipt).status_code, 403)
+
+    def test_printing_settings(self):
+        from app.models.organization import OrganizationSetting
+        config = OrganizationSetting.load()
+        config.order_slips = False
+        config.save()
+        sale = self.record(1)
+        self.assertNotContains(self.client.get(reverse('sales_detail', args=[sale.pk])), 'title="Receipt"')
+        self.assertEqual(self.client.get(reverse('sale_receipt', args=[sale.pk])).status_code, 404)
+        config.sales_approval, config.receipt_auto_print = False, False
+        config.save()
+        self.client.post(reverse('record_sale'), {
+            'store': self.shop.pk, 'amount_paid': 1000, 'balance': 0, 'amount_received': 1000, 'change': 0,
+            'total_amount': 1000, 'payment_method': self.cash.pk, 'items-TOTAL_FORMS': 1, 'items-INITIAL_FORMS': 0,
+            'items-MIN_NUM_FORMS': 0, 'items-MAX_NUM_FORMS': 1000, 'items-0-product': self.p.pk,
+            'items-0-unit': self.piece.pk, 'items-0-quantity': 1, 'items-0-sale_price': 1000})
+        self.assertNotContains(self.client.get(reverse('sales_list')), 'title="Receipt"')      # auto print off
+        paid = Sales.objects.latest('pk')
+        page = self.client.get(reverse('sales_detail', args=[paid.pk]))
+        self.assertContains(page, 'Print receipt')
 
 class UserManagementAccessTests(TestCase):
     """User and role management: admins and managers only, whatever the role's modules say."""

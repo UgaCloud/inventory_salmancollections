@@ -1,0 +1,4 @@
+{% comment %}
+The business logo from Settings > Company profile, or its name when no logo
+is uploaded. Pass css= for the image's class (header, login).
+{% endcomment %}{% if organization.organization_logo %}<img src="{{ organization.organization_logo.url }}" alt="{{ organization.organization_name|default:'Logo' }}" class="org-logo {{ css }}">{% else %}<span class="org-logo-text {{ css }}">{% if organization.organization_name and organization.organization_name != 'None' %}{{ organization.organization_name }}{% else %}Inventory{% endif %}</span>{% endif %}
