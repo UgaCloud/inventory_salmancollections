@@ -540,7 +540,7 @@
                   ><i class="ti ti-settings-2 me-2"></i>Settings</a
                 >
                 <hr class="my-2" />
-                <a class="dropdown-item logout pb-0" href="{% url 'login' %}"
+                <a class="dropdown-item logout pb-0" href="{% url 'logout' %}"
                   ><i class="ti ti-logout me-2"></i>Logout</a
                 >
               </div>
@@ -602,6 +602,13 @@
           {% endif %}
 
       <script>
+      // Back/Forward can show this page from the browser's memory (back-forward
+      // cache) without asking the server, even after logging out. Ask again, so
+      // a signed-out user lands on the login page and others see fresh figures.
+      window.addEventListener('pageshow', function (event) {
+          if (event.persisted) window.location.reload();
+      });
+
       // Session timeout client-side helper
       (function(){
         try {
@@ -856,7 +863,7 @@
             }, sessionTimeout - warningTime);
             
             autoLogout = setTimeout(function() {
-                window.location.href = "{% url 'login' %}?timeout=1";
+                window.location.href = "{% url 'logout' %}?timeout=1";   // signs out, then the login page
             }, sessionTimeout);
         }
         

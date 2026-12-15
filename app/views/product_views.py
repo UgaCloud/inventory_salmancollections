@@ -28,35 +28,13 @@ from django.db import transaction
 
 
 
-def products_page_context(request, form, pricing_form=None):
-    """
-    Context for products/products.html. The table is built client-side from
-    products_json, so everything is computed in a few queries: stock totals
-    as subqueries and unit prices prefetched (this used to cost ~5 queries
-    per product, plus one rendered edit form per product).
-    """
-    from django.db.models import OuterRef, Subquery, IntegerField, Prefetch
-    from django.db.models.functions import Coalesce
-
-    physical = (Inventory.objects.filter(product=OuterRef('pk'))
-                .values('product').annotate(total=Sum('quantity_in_stock')).values('total'))
-    committed = (StockTransferItem.objects
-                 .filter(product=OuterRef('pk'), stock_transfer__status__in=['pending', 'in_transit'])
-                 .values('product').annotate(total=Sum('base_quantity')).values('total'))
-
-    products = (Product.objects.select_related('category')
-                .annotate(stock_physical=Coalesce(Subquery(physical, output_field=IntegerField()), 0),
-                          stock_committed=Coalesce(Subquery(committed, output_field=IntegerField()), 0))
-                .prefetch_related(Prefetch('unit_prices', to_attr='ordered_unit_prices',
-                                           queryset=ProductUnitPrice.objects.select_related('unit').order_by('id')),
-                                  compatibility.prefetch())
-                .order_by('id'))
-
-    # Apply filters from query parameters
-    category_id = request.GET.get('category')
-    brand_filter = request.GET.get('brand')
-    search_query = request.GET.get('search', '').strip()
-    status_filter = request.GET.get('status')
+def _filter_products(products, params):
+    """The products page filters (search, category, brand, status, fits), for the page and its export."""
+    category_id = params.get('category')
+    brand_filter = params.get('brand')
+    search_query = params.get('search', '').strip()
+    status_filter = params.get('status')
+    fits = params.get('fits')
 
     if category_id:
         products = products.filter(category_id=category_id)
@@ -74,6 +52,50 @@ def products_page_context(request, form, pricing_form=None):
         products = products.filter(is_active=True)
     elif status_filter == 'inactive':
         products = products.filter(is_active=False)
+    if fits and fits.isdigit():
+        products = products.filter(compatible_with__pk=fits).distinct()
+    return products
+
+
+def _products_with_stock():
+    """Products with their stock totals (as subqueries) and unit prices prefetched."""
+    from django.db.models import OuterRef, Subquery, IntegerField, Prefetch
+    from django.db.models.functions import Coalesce
+
+    physical = (Inventory.objects.filter(product=OuterRef('pk'))
+                .values('product').annotate(total=Sum('quantity_in_stock')).values('total'))
+    committed = (StockTransferItem.objects
+                 .filter(product=OuterRef('pk'), stock_transfer__status__in=['pending', 'in_transit'])
+                 .values('product').annotate(total=Sum('base_quantity')).values('total'))
+    return (Product.objects.select_related('category')
+            .annotate(stock_physical=Coalesce(Subquery(physical, output_field=IntegerField()), 0),
+                      stock_committed=Coalesce(Subquery(committed, output_field=IntegerField()), 0))
+            .prefetch_related(Prefetch('unit_prices', to_attr='ordered_unit_prices',
+                                       queryset=ProductUnitPrice.objects.select_related('unit').order_by('id')),
+                              compatibility.prefetch())
+            .order_by('id'))
+
+
+def can_export_products(user):
+    """Admins only: superusers, the Admin role or the Admin group."""
+    from app.context_processors import is_admin
+    from app.services.daily_cash import is_admin_user
+    return is_admin_user(user) or is_admin(user)
+
+
+def products_page_context(request, form, pricing_form=None):
+    """
+    Context for products/products.html. The table is built client-side from
+    products_json, so everything is computed in a few queries: stock totals
+    as subqueries and unit prices prefetched (this used to cost ~5 queries
+    per product, plus one rendered edit form per product).
+    """
+    # Apply filters from query parameters
+    category_id = request.GET.get('category')
+    brand_filter = request.GET.get('brand')
+    search_query = request.GET.get('search', '').strip()
+    status_filter = request.GET.get('status')
+    products = _filter_products(_products_with_stock(), request.GET)
 
     brands = Product.objects.exclude(
         brand__isnull=True
@@ -127,6 +149,7 @@ def products_page_context(request, form, pricing_form=None):
         'selected_brand': brand_filter,
         'search_query': search_query,
         'selected_status': status_filter,
+        'can_export': can_export_products(request.user),
         'compatibility_groups': compatibility.grouped(
             CompatibilityValue.objects.select_related('type').order_by('type__name', 'name')),
     }
@@ -1411,3 +1434,89 @@ def product_suggestions_api(request):
     
     
     
+
+
+def _price_text(prices):
+    return '; '.join(
+        f"{p.unit}{f' (x{p.conversion_factor:,})' if p.conversion_factor != 1 else ''}: {p.price:,}" for p in prices)
+
+
+@login_required
+def products_export_view(request, format):
+    """The products on the products page (its filters applied) as Excel or CSV. Admins only."""
+    from django.core.exceptions import PermissionDenied
+    from django.http import Http404
+    from app.models.organization import OrganizationSetting
+
+    if not can_export_products(request.user):
+        raise PermissionDenied('Only admins can export products.')
+    if format not in ('csv', 'xlsx'):
+        raise Http404
+
+    products = _filter_products(_products_with_stock(), request.GET).order_by('name')
+    blends = OrganizationSetting.load().enable_blends
+    header = ['Product', 'SKU', 'Barcode', 'Category', 'Brand', 'Description', 'Fits', 'Status', 'VAT exempt',
+              'Base unit', 'Base retail price', 'Retail prices', 'Wholesale prices',
+              'Physical stock', 'Committed (transfers)', 'Available stock']
+    if blends:
+        header += ['Blend bottle size', 'Blend retail price', 'Blend wholesale price']
+
+    rows = []
+    for p in products:
+        prices = p.ordered_unit_prices
+        retail = sorted((x for x in prices if x.price_level == ProductUnitPrice.RETAIL), key=lambda x: x.conversion_factor)
+        wholesale = sorted((x for x in prices if x.price_level == ProductUnitPrice.WHOLESALE), key=lambda x: x.conversion_factor)
+        base = next((x for x in retail if x.conversion_factor == 1), retail[0] if retail else None)
+        row = [p.name, p.sku or '', p.barcode or '', p.category.name if p.category else '', p.brand or '',
+               p.description or '', compatibility.fits_text(p), 'Active' if p.is_active else 'Inactive',
+               'Yes' if p.vat_exempt else 'No',
+               str(base.unit) if base else '', int(base.price) if base else '',
+               _price_text(retail), _price_text(wholesale),
+               p.stock_physical, p.stock_committed, max(0, p.stock_physical - p.stock_committed)]
+        if blends:
+            row += [p.blend_capacity or '', p.blend_price or '', p.blend_wholesale_price or '']
+        rows.append(row)
+
+    filename = f'products_{timezone.localdate().isoformat()}'
+    if format == 'csv':
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = f'attachment; filename="{filename}.csv"'
+        writer = csv.writer(response)
+        writer.writerow(header)
+        writer.writerows(rows)
+        return response
+
+    import io
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = 'Products'
+    ws.append(['Products'])
+    ws['A1'].font = Font(bold=True, size=14)
+    ws.append([f'As at {timezone.localtime().strftime("%d %b %Y %H:%M")}; {len(rows)} products'])
+    ws.append([])
+    ws.append(header)
+    for cell in ws[ws.max_row]:
+        cell.font = Font(bold=True, color='FFFFFF')
+        cell.fill = PatternFill('solid', fgColor='1F4E78')
+    for values in rows:
+        ws.append(values)
+    money_cols = [header.index('Base retail price') + 1] + (
+        [header.index('Blend retail price') + 1, header.index('Blend wholesale price') + 1] if blends else [])
+    for col in money_cols + [header.index(h) + 1 for h in ('Physical stock', 'Committed (transfers)', 'Available stock')]:
+        for (cell,) in ws.iter_rows(min_row=5, min_col=col, max_col=col):
+            cell.number_format = '#,##0'
+    ws.freeze_panes = 'B5'
+    ws.auto_filter.ref = f'A4:{get_column_letter(len(header))}{ws.max_row}'
+    for i, title in enumerate(header, start=1):
+        width = max([len(str(title))] + [len(str(r[i - 1])) for r in rows]) + 2
+        ws.column_dimensions[get_column_letter(i)].width = min(width, 50)
+    out = io.BytesIO()
+    wb.save(out)
+    response = HttpResponse(out.getvalue(),
+                            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    response['Content-Disposition'] = f'attachment; filename="{filename}.xlsx"'
+    return response

@@ -165,3 +165,24 @@ class FinanceControlsMiddleware:
             return JsonResponse({'success': False, 'error': text, 'message': text}, status=400)
         messages.error(request, text)
         return redirect(request.META.get('HTTP_REFERER') or '/')
+
+
+class NoCacheWhenSignedInMiddleware:
+    """
+    Pages shown to a signed-in user are not kept in the browser's cache, so
+    after logging out the Back button can't bring them back up: the browser
+    asks the server again and is sent to the login page.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        user = getattr(request, 'user', None)
+        if (user is not None and user.is_authenticated
+                and response.get('Content-Type', '').startswith('text/html')
+                and not response.has_header('Cache-Control')):
+            from django.utils.cache import add_never_cache_headers
+            add_never_cache_headers(response)                       # no-cache, no-store, must-revalidate, private
+        return response

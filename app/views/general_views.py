@@ -1,5 +1,6 @@
 from django.utils import timezone
 from django.shortcuts import render, redirect
+from django.urls import reverse
 from django.contrib.auth import login, logout
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.contrib.auth.decorators import login_required
@@ -413,7 +414,9 @@ def logout_view(request):
     # Clear session data
     request.session.flush()
     logout(request)
-    return redirect('login')
+    # Straight to the login page with no ?next=, so signing in again starts at the dashboard
+    login_url = reverse('login')
+    return redirect(f'{login_url}?timeout=1' if request.GET.get('timeout') else login_url)
 
 
 

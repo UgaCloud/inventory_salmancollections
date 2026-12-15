@@ -4871,3 +4871,84 @@ class UserManagementAccessTests(TestCase):
         self.client.force_login(admin)
         self.client.post(reverse('role_assign_to_user_page', args=[admin_role.pk, clerk.pk]))
         self.assertTrue(clerk.profile.roles.filter(pk=admin_role.pk).exists())
+
+
+class LogoutTests(TestCase):
+    """Logout really signs out, and pages seen while signed in can't come back from the browser cache."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+        self.user = User.objects.create_superuser('boss', 'boss@example.com', 'x')
+        self.client.force_login(self.user)
+
+    def test_header_logout_signs_out_and_goes_to_plain_login(self):
+        page = self.client.get(reverse('index_page'))
+        self.assertContains(page, f'href="{reverse("logout")}"')
+        self.assertNotContains(page, f'class="dropdown-item logout pb-0" href="{reverse("login")}"')
+        self.assertIn('no-store', page['Cache-Control'])
+
+        r = self.client.get(reverse('logout'))
+        self.assertRedirects(r, reverse('login'), fetch_redirect_response=False)       # no ?next=
+        self.assertNotIn('_auth_user_id', self.client.session)
+        # Going back to the page asks the server, which sends to the login page
+        back = self.client.get(reverse('index_page'))
+        self.assertEqual(back.status_code, 302)
+        self.assertIn(reverse('login'), back['Location'])
+
+    def test_inactivity_logout_keeps_the_message(self):
+        r = self.client.get(reverse('logout'), {'timeout': 1})
+        self.assertRedirects(r, reverse('login') + '?timeout=1', fetch_redirect_response=False)
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+
+class ProductExportTests(TestCase):
+    """Products page export (Excel/CSV): admins only, with the page's filters."""
+
+    def setUp(self):
+        from app.models.products import Category
+        self.admin = User.objects.create_superuser('boss', 'boss@example.com', 'x')
+        piece = UnitOfMeasure.objects.create(name='Piece', abbreviation='pc')
+        box = UnitOfMeasure.objects.create(name='Box', abbreviation='bx')
+        oils = Category.objects.create(name='Oils')
+        self.oil = Product.objects.create(name='Engine Oil', brand='Shell', category=oils)
+        ProductUnitPrice.objects.create(product=self.oil, unit=piece, conversion_factor=1, price=25000)
+        ProductUnitPrice.objects.create(product=self.oil, unit=box, conversion_factor=12, price=280000)
+        ProductUnitPrice.objects.create(product=self.oil, unit=piece, conversion_factor=1, price=23000,
+                                        price_level=ProductUnitPrice.WHOLESALE)
+        store = StoreLocation.objects.create(name='Shop')
+        Inventory.objects.create(product=self.oil, store=store, quantity_in_stock=40)
+        Product.objects.create(name='Brake Pads', brand='Bosch', is_active=False)
+
+    def test_admin_exports_csv_and_excel_with_filters(self):
+        import csv as csv_mod, io, openpyxl
+        self.client.force_login(self.admin)
+        page = self.client.get(reverse('products_page'))
+        self.assertContains(page, reverse('products_export', args=['xlsx']))
+
+        r = self.client.get(reverse('products_export', args=['csv']))
+        self.assertEqual(r['Content-Type'], 'text/csv')
+        rows = list(csv_mod.reader(io.StringIO(r.content.decode())))
+        self.assertEqual(rows[0][:3], ['Product', 'SKU', 'Barcode'])
+        self.assertEqual([row[0] for row in rows[1:]], ['Brake Pads', 'Engine Oil'])
+        oil = dict(zip(rows[0], rows[2]))
+        self.assertEqual((oil['Category'], oil['Base unit'], oil['Base retail price'], oil['Available stock']),
+                         ('Oils', 'Piece', '25000', '40'))
+        self.assertEqual(oil['Retail prices'], 'Piece: 25,000; Box (x12): 280,000')
+        self.assertEqual(oil['Wholesale prices'], 'Piece: 23,000')
+
+        r = self.client.get(reverse('products_export', args=['xlsx']), {'status': 'active', 'search': 'oil'})
+        ws = openpyxl.load_workbook(io.BytesIO(r.content)).active
+        self.assertEqual([c.value for c in ws[5]][:2], ['Engine Oil', self.oil.sku])
+        self.assertEqual(ws.max_row, 5)                                    # only the filtered product
+
+    def test_only_admins(self):
+        from app.models.human_resource import Role, RoleModule, UserProfile
+        clerk = User.objects.create_user('clerk', 'clerk@example.com', 'x')
+        role = Role.objects.create(name='Stores')
+        RoleModule.objects.create(role=role, module_id=2, module_name='2')
+        UserProfile.objects.get_or_create(user=clerk)[0].roles.add(role)
+        self.client.force_login(clerk)
+        page = self.client.get(reverse('products_page'))
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, reverse('products_export', args=['xlsx']))
+        self.assertEqual(self.client.get(reverse('products_export', args=['csv'])).status_code, 403)

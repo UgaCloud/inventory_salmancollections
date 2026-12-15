@@ -13,18 +13,28 @@
         </div>
         <ul class="table-top-head">
             <li>
-                <a data-bs-toggle="tooltip" data-bs-placement="top" title="Pdf"><img src="{% static 'assets/img/icons/pdf.svg' %}" alt="img"></a>
-            </li>
-            <li>
-                <a data-bs-toggle="tooltip" data-bs-placement="top" title="Excel"><img src="{% static 'assets/img/icons/excel.svg' %}" alt="img"></a>
-            </li>
-            <li>
                 <a data-bs-toggle="tooltip" data-bs-placement="top" title="Refresh" onclick="location.reload()"><i class="ti ti-refresh"></i></a>
             </li>
             <li>
                 <a data-bs-toggle="tooltip" data-bs-placement="top" title="Collapse" id="collapse-header"><i class="ti ti-chevron-up"></i></a>
             </li>
         </ul>
+        {% if can_export %}
+        <!-- Export the listed products (the filters below apply); admins only -->
+        <div class="page-btn me-2">
+            <div class="dropdown">
+                <button class="btn btn-outline-primary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                    <i class="ti ti-file-export me-1"></i>Export
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end">
+                    <li><a class="dropdown-item product-export" href="{% url 'products_export' 'xlsx' %}"><img src="{% static 'assets/img/icons/excel.svg' %}" alt="" class="me-2" style="width:16px;">Excel (.xlsx)</a></li>
+                    <li><a class="dropdown-item product-export" href="{% url 'products_export' 'csv' %}"><i class="ti ti-file-text me-2"></i>CSV</a></li>
+                    <li><hr class="dropdown-divider"></li>
+                    <li><span class="dropdown-item-text text-muted fs-12 text-nowrap">Uses the current search and filters</span></li>
+                </ul>
+            </div>
+        </div>
+        {% endif %}
         {% if user.is_superuser or is_admin %}
         <div class="page-btn">
             <a href="#" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#add-product"> 
@@ -557,6 +567,24 @@ function initializeProducts() {
         document.getElementById('searchSpinner').style.display = 'none';
     }, 100);
 }
+
+// Export: carry the current search and filters to the download
+document.querySelectorAll('a.product-export').forEach(link => {
+    link.addEventListener('click', function (e) {
+        const params = new URLSearchParams();
+        const add = (name, value) => { if (value) params.set(name, value); };
+        add('search', document.getElementById('searchInput').value.trim());
+        add('category', document.getElementById('categoryFilter').value);
+        add('brand', document.getElementById('brandFilter').value);
+        add('status', document.getElementById('statusFilter').value);
+        add('fits', fitsFilterValue());
+        const query = params.toString();
+        if (query) {
+            e.preventDefault();
+            window.location.href = this.getAttribute('href') + '?' + query;
+        }
+    });
+});
 
 // The Fits filter only exists once compatibility is set up
 function fitsFilterValue() {

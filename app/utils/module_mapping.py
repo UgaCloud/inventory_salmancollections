@@ -28,6 +28,7 @@ MENU_MODULE_MAP = {
     'edit_category_page': 2,
     'unit_of_measure_page': 2,
     'products_page': 2,
+    'products_export': 2,      # and admins only (in the view)
     'add_products_page': 2,
     'edit_product_page': 2,
     'product_details_page': 2,

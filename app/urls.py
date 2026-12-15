@@ -67,6 +67,7 @@ urlpatterns = [
 
     # Product
     path('products/', manage_product_view, name ='products_page'),
+    path('products/export/<str:format>/', products_export_view, name='products_export'),
     path('add_product/', add_product_view, name = 'add_products_page'),
     path('edit_product/<int:product_id>', edit_product_view, name = 'edit_product_page'),
     path('delete_product/<int:product_id>/', delete_product_view, name = 'delete_product'),
