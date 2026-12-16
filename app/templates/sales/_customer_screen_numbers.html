@@ -1,0 +1,16 @@
+<section class="ready">
+    <h2>Ready to collect</h2>
+    <div class="numbers">
+        {% for n in ready %}<div class="number" data-ready="{{ n.id }}">{% if n.prefix %}<small>{{ n.prefix }}</small>{% endif %}{{ n.number }}</div>
+        {% empty %}<p class="none">Your receipt number will appear here when your items are ready.</p>{% endfor %}
+    </div>
+    {% if ready_more %}<p class="more">and {{ ready_more }} more</p>{% endif %}
+</section>
+<section class="waiting">
+    <h2>Please pay at the cashier</h2>
+    <div class="numbers">
+        {% for n in waiting %}<div class="number">{{ n.number }}</div>
+        {% empty %}<p class="none">No one is waiting.</p>{% endfor %}
+    </div>
+    {% if waiting_more %}<p class="more">and {{ waiting_more }} more</p>{% endif %}
+</section>

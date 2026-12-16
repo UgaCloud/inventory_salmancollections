@@ -105,6 +105,7 @@ def app_menu(request):
             'children': [
                 {'label': 'Record Sale', 'url_name': 'record_sale'},
                 {'label': 'Sales List', 'url_name': 'sales_list'},
+                {'label': 'Sales Board', 'url_name': 'sales_board', 'feature': 'sales_approval'},
                 {'label': 'Cashier', 'url_name': 'sales_cashier', 'feature': 'sales_approval'},
                 # Dispatch permission (stores staff may have it without Sales)
                 {'label': 'To Dispatch', 'url_name': 'sales_dispatch', 'feature': 'sales_approval',

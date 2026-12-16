@@ -4799,6 +4799,89 @@ class SalesApprovalTests(TestCase):
         page = self.client.get(reverse('sales_detail', args=[paid.pk]))
         self.assertContains(page, 'Print receipt')
 
+    def test_sales_board_by_stage(self):
+        from datetime import timedelta
+        waiting, ready, done, earlier = (self.record(n) for n in (1, 2, 3, 4))
+        for sale in (ready, done, earlier):
+            self.pay(sale, sale.total_amount)
+        self.client.force_login(self.dispatcher)
+        for sale in (done, earlier):
+            self.client.post(reverse('sales_mark_dispatched', args=[sale.pk]))
+        Sales.objects.filter(pk=earlier.pk).update(dispatched_at=timezone.now() - timedelta(days=1))
+        other = self.user_with('other', 4)
+        theirs = Sales.objects.create(store=self.shop, recorded_by=other, total_amount=5000, balance=5000,
+                                      stage='awaiting_payment')
+        second = StoreLocation.objects.create(name='Second')
+        board = lambda **q: self.client.get(reverse('sales_board'), q)
+        columns = lambda r: {c['key']: ([s.pk for s in c['sales']], c['count'], c['amount']) for c in r.context['columns']}
+
+        self.client.force_login(self.seller)                                              # own sales, no buttons
+        page = board()
+        self.assertEqual(columns(page), {'waiting': ([waiting.pk], 1, 1000), 'ready': ([ready.pk], 1, 2000),
+                                         'done': ([done.pk], 1, 3000)})
+        self.assertNotContains(page, 'data-open-panel')
+        self.assertNotContains(page, 'data-dispatch-form')
+
+        self.client.force_login(self.cashier)                                             # the whole store's
+        page = board()
+        self.assertEqual(columns(page)['waiting'], ([waiting.pk, theirs.pk], 2, 6000))
+        self.assertContains(page, 'data-open-panel')
+        self.assertContains(page, 'id="payment-panel"')
+        self.assertNotContains(page, 'data-dispatch-form')
+        self.assertEqual(columns(board(store=second.pk))['waiting'], ([], 0, 0))
+        self.assertEqual(board(store='junk').status_code, 200)
+        part = board(part='queue')
+        self.assertNotContains(part, '<html')
+        self.client.force_login(self.user_with('clerk', 2))
+        self.assertEqual(board().status_code, 403)
+
+    def test_customer_screen_is_public_by_key_and_shows_numbers_only(self):
+        from datetime import timedelta
+        from app.models.customers import Customer
+        from app.models.human_resource import Role
+        customer = Customer.objects.create(name='Jane Private')
+        waiting, ready, old = self.record(1), self.record(2, customer=customer), self.record(3)
+        for sale in (ready, old):
+            self.pay(sale, sale.total_amount)
+        Sales.objects.filter(pk=old.pk).update(approved_at=timezone.now() - timedelta(days=1))
+        page = reverse('customer_screens')
+
+        # Managers switch it on; dispatch staff can only open it
+        self.client.force_login(self.dispatcher)
+        self.assertNotContains(self.client.get(page), 'Switch on')
+        self.assertEqual(self.client.post(page, {'store': self.shop.pk}).status_code, 403)
+        manager = self.user_with('manager', 18)
+        manager.profile.roles.add(Role.objects.create(name='Manager'))
+        self.client.force_login(manager)
+        self.client.post(page, {'store': self.shop.pk})
+        self.shop.refresh_from_db()
+        address = reverse('customer_screen', args=[self.shop.screen_key])
+        self.assertContains(self.client.get(page), address)
+
+        self.client.logout()
+        screen = self.client.get(address)
+        self.assertEqual([n['id'] for n in screen.context['ready']], [ready.pk])          # not yesterday's
+        self.assertEqual([n['id'] for n in screen.context['waiting']], [waiting.pk])
+        self.assertContains(screen, ready.receipt_no.rpartition('-')[2])
+        for private in ('Jane Private', 'Sugar', '2,000', '2000'):
+            self.assertNotContains(screen, private)
+        self.assertIn('no-store', screen['Cache-Control'])
+        self.assertNotContains(self.client.get(address, {'part': 'numbers'}), '<html')
+        self.client.force_login(self.dispatcher)
+        self.client.post(reverse('sales_mark_dispatched', args=[ready.pk]))
+        self.assertEqual(self.client.get(address).context['ready'], [])
+
+        # A new address, or off: the old one stops working
+        self.client.force_login(manager)
+        self.client.post(page, {'store': self.shop.pk})
+        self.assertEqual(self.client.get(address).status_code, 404)
+        self.shop.refresh_from_db()
+        address = reverse('customer_screen', args=[self.shop.screen_key])
+        self.client.post(page, {'store': self.shop.pk, 'action': 'off'})
+        self.assertEqual(self.client.get(address).status_code, 404)
+        self.assertEqual(self.client.get(reverse('customer_screen', args=['None'])).status_code, 404)
+
+
 class UserManagementAccessTests(TestCase):
     """User and role management: admins and managers only, whatever the role's modules say."""
 

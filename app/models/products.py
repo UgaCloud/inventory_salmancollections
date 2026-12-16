@@ -401,6 +401,9 @@ class StoreLocation(models.Model):
     opening_float = models.DecimalField(
         max_digits=12, decimal_places=0, default=0, verbose_name='Till opening float (UGX)',
         help_text='Cash in the till before the first day was closed, e.g. the change it starts with.')
+    # The secret part of the store's customer screen address (no sign-in;
+    # app/services/customer_screen.py). Null: the screen is off.
+    screen_key = models.CharField(max_length=43, null=True, blank=True, unique=True, editable=False)
 
     def __str__(self):
         return f"{self.name} ({self.branch.name if self.branch else 'No Branch'})"

@@ -10,7 +10,10 @@
             <h6>Paid sales to hand over, longest wait first. Check the customer's receipt, hand over the items, then mark them dispatched.</h6>
         </div>
     </div>
-    <div class="page-btn"><span class="queue-live" title="This list updates itself"><span class="live-dot"></span> Live</span></div>
+    <div class="page-btn d-flex align-items-center gap-3">
+        <span class="queue-live" title="This list updates itself"><span class="live-dot"></span> Live</span>
+        <a href="{% url 'customer_screens' %}" class="btn btn-outline-primary"><i class="ti ti-device-tv me-1"></i>Customer screen</a>
+    </div>
 </div>
 
 <div id="queue-flash"></div>

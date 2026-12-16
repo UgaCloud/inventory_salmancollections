@@ -1,0 +1,39 @@
+{% load humanize %}
+<div class="board">
+{% for column in columns %}
+    <section class="board-column board-{{ column.key }}" aria-label="{{ column.title }}">
+        <div class="board-head">
+            <h5>{{ column.title }} <span class="board-count">{{ column.count }}</span></h5>
+            <div class="queue-meta">{{ organization.currency }} {{ column.amount|intcomma }}</div>
+        </div>
+        {% for sale in column.sales %}
+        <div data-sale-id="{{ sale.pk }}">
+            <div class="queue-card board-card {% if column.key != 'done' %}wait-{{ sale.wait_level }}{% endif %}">
+                <div class="queue-card-top">
+                    <a href="{% url 'sales_detail' sale.pk %}" class="queue-receipt">#{{ sale.receipt_no }}</a>
+                    {% if column.key == 'done' %}<span class="queue-meta">{{ sale.dispatched_at|date:"H:i" }}</span>
+                    {% else %}<span class="wait-chip"><span class="dot"></span>{{ sale.wait_text }}</span>{% endif %}
+                </div>
+                <div class="d-flex justify-content-between gap-2">
+                    <span class="fw-semibold">{{ sale.customer.name|default:"Walk-in" }}</span>
+                    <span class="fw-bold text-nowrap">{{ sale.total_amount|intcomma }}</span>
+                </div>
+                <div class="queue-meta">{{ sale.item_count }} item{{ sale.item_count|pluralize }}{% if not own_sales_only %} &middot; by {{ sale.recorded_by.get_full_name|default:sale.recorded_by.username }}{% endif %}{% if not chosen and stores|length > 1 %} &middot; {{ sale.store.name }}{% endif %}</div>
+                {% if column.key == 'waiting' and can_take_payment %}
+                <a href="{% url 'sales_take_payment' sale.pk %}" class="btn btn-sm btn-success w-100 mt-2" data-open-panel="{% url 'sales_take_payment' sale.pk %}"><i class="ti ti-cash me-1"></i>Take payment</a>
+                {% elif column.key == 'ready' and can_dispatch %}
+                <form method="post" action="{% url 'sales_mark_dispatched' sale.pk %}" class="mt-2" data-dispatch-form
+                      data-confirm="Hand over the items of sale #{{ sale.receipt_no }}?">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-sm btn-primary w-100"><i class="ti ti-truck-delivery me-1"></i>Mark dispatched</button>
+                </form>
+                {% endif %}
+            </div>
+        </div>
+        {% empty %}
+        <p class="board-empty">{{ column.empty }}</p>
+        {% endfor %}
+        {% if column.more %}<p class="board-empty">and {{ column.more }} more today</p>{% endif %}
+    </section>
+{% endfor %}
+</div>

@@ -1,0 +1,37 @@
+{% extends 'basic/base.html' %}
+{% load static %}
+
+{% block content %}
+<link rel="stylesheet" href="{% static 'assets/css/sales-queue.css' %}">
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">Sales Board</h4>
+            <h6>{% if own_sales_only %}Where each of your sales is, from the cashier to the customer.{% else %}Where each sale is, from the cashier to the customer.{% endif %}</h6>
+        </div>
+    </div>
+    <div class="page-btn d-flex align-items-center gap-3">
+        <span class="queue-live" title="This board updates itself"><span class="live-dot"></span> Live</span>
+        {% if stores|length > 1 %}
+        <form method="get">
+            <select name="store" class="form-select" aria-label="Store" onchange="this.form.submit()">
+                <option value="">All stores</option>
+                {% for store in stores %}<option value="{{ store.pk }}"{% if store.pk == chosen.pk %} selected{% endif %}>{{ store.name }}</option>{% endfor %}
+            </select>
+        </form>
+        {% endif %}
+    </div>
+</div>
+
+{% if not approval_on %}
+<div class="alert alert-secondary">The cashier step is switched off in Settings &rarr; Sales, so new sales do not pass through this board.</div>
+{% endif %}
+
+<div id="queue-flash"></div>
+<div id="sales-queue" data-refresh-url="{% url 'sales_board' %}?part=queue{% if chosen %}&amp;store={{ chosen.pk }}{% endif %}">
+    {% include 'sales/_board_columns.html' %}
+</div>
+
+{% if can_take_payment %}{% include 'sales/_payment_offcanvas.html' %}{% endif %}
+<script src="{% static 'assets/js/sales-queue.js' %}"></script>
+{% endblock %}

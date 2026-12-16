@@ -44,3 +44,15 @@
 .payment-panel .pay-summary div { display: flex; justify-content: space-between; padding: .15rem 0; }
 .payment-panel .pay-summary strong { font-size: 1.1rem; }
 .payment-panel .reject-box summary { cursor: pointer; font-size: .9rem; }
+/* Sales board (sales/board.html): one column per stage */
+.board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; align-items: start; margin-bottom: 1.5rem; }
+.board-column { background: #f1f3f5; border-radius: 12px; border-top: 4px solid var(--stage); padding: .9rem; display: grid; gap: .7rem; }
+.board-waiting { --stage: #f0ad4e; }
+.board-ready { --stage: #0dcaf0; }
+.board-done { --stage: #28a745; }
+.board-head h5 { font-size: 1rem; font-weight: 600; margin: 0; }
+.board-count { display: inline-block; min-width: 1.6rem; padding: 0 .45rem; margin-left: .25rem; border-radius: 999px; background: #fff; text-align: center; font-size: .85rem; }
+.board-card { padding: .75rem .85rem .75rem 1rem; overflow-wrap: anywhere; }
+.board-done .board-card::before { display: none; }
+.board-empty { margin: 0; padding: 1rem 0; text-align: center; color: #6c757d; font-size: .9rem; }
+@media (max-width: 991px) { .board { grid-template-columns: 1fr; } }

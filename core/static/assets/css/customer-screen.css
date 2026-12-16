@@ -1,0 +1,26 @@
+/* The TV customers look at (sales/customer_screen.html): read from across the shop */
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: #0f1b2d; color: #fff; font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; overflow: hidden; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 2vw; padding: 1.6vh 2vw; font-size: 2.6vh; background: #0a1422; }
+header div { display: flex; align-items: center; gap: 1.5vw; }
+header span { color: #a9b8cc; }
+#clock { font-weight: 700; font-variant-numeric: tabular-nums; }
+#start { font: inherit; font-size: 2vh; padding: .8vh 1.2vw; border: 0; border-radius: 8px; background: #fe9f43; color: #1b1205; font-weight: 700; cursor: pointer; }
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: 2.4fr 1fr; gap: 2vw; padding: 2.5vh 2vw; }
+section { min-width: 0; border-radius: 16px; padding: 2.5vh 1.8vw; background: #17263d; overflow: hidden; }
+h2 { margin: 0 0 2vh; font-size: 4.2vh; }
+.ready h2 { color: #5fe08f; }
+.waiting h2 { color: #ffc46b; font-size: 3.2vh; }
+.numbers { display: grid; gap: 1.6vh 1.2vw; grid-template-columns: repeat(3, 1fr); }
+.waiting .numbers { grid-template-columns: repeat(2, 1fr); }
+.number { border-radius: 12px; padding: .9vh .5vw; text-align: center; font-size: 6.2vh; line-height: 1.1; font-weight: 800; font-variant-numeric: tabular-nums; }
+.number small { display: block; font-size: 1.9vh; font-weight: 600; opacity: .75; }
+.ready .number { background: #1e8e4e; }
+.waiting .number { background: #24364f; font-size: 4.4vh; }
+.number.is-new { animation: called 1s ease-in-out 12; }
+@keyframes called { 50% { background: #fff; color: #0f1b2d; } }
+.none, .more { color: #a9b8cc; font-size: 2.6vh; }
+.none { grid-column: 1 / -1; margin: 1vh 0; }
+#offline { margin: 0; padding: 1.2vh 2vw; background: #7a1f1f; font-size: 2.2vh; text-align: center; }
+@media (max-width: 800px) { body { height: auto; min-height: 100vh; overflow: auto; } main { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .number.is-new { animation: none; outline: 6px solid #fff; } }

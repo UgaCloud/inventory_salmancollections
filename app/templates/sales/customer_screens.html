@@ -1,0 +1,52 @@
+{% extends 'basic/base.html' %}
+
+{% block content %}
+<div class="page-header">
+    <div class="add-item d-flex">
+        <div class="page-title">
+            <h4 class="fw-bold">Customer Screen</h4>
+            <h6>A TV in the shop that shows customers which receipt numbers are ready to collect.</h6>
+        </div>
+    </div>
+    <div class="page-btn"><a href="{% url 'sales_dispatch' %}" class="btn btn-secondary">Back to To Dispatch</a></div>
+</div>
+
+{% if not approval_on %}
+<div class="alert alert-secondary">The cashier step is switched off in Settings &rarr; Sales, so no new sales will appear on the screens.</div>
+{% endif %}
+<p class="text-muted">Open the store's address in the TV's browser, then press <strong>Start</strong> for full screen and sound. No sign-in is needed, so anyone with the address can open it. It shows receipt numbers only.</p>
+
+<div class="card"><div class="card-body p-0"><div class="table-responsive">
+    <table class="table mb-0 align-middle">
+        <thead class="thead-light"><tr><th>Store</th><th class="w-50">Address</th><th></th></tr></thead>
+        <tbody>
+        {% for store in stores %}
+            <tr>
+                <td class="fw-semibold">{{ store.name }}</td>
+                <td>{% if store.screen_url %}<input type="text" class="form-control" readonly value="{{ store.screen_url }}" aria-label="Screen address of {{ store.name }}" onclick="this.select()">{% else %}<span class="text-muted">Off</span>{% endif %}</td>
+                <td>
+                    <div class="d-flex gap-2 justify-content-end">
+                        {% if store.screen_url %}<a href="{{ store.screen_url }}" target="_blank" rel="noopener" class="btn btn-primary">Open</a>{% endif %}
+                        {% if can_change %}
+                        <form method="post"{% if store.screen_url %} onsubmit="return confirm('Give this store a new address? The TV stops working until you open the new one on it.')"{% endif %}>
+                            {% csrf_token %}<input type="hidden" name="store" value="{{ store.pk }}">
+                            <button type="submit" class="btn {% if store.screen_url %}btn-outline-secondary{% else %}btn-primary{% endif %}">{% if store.screen_url %}New address{% else %}Switch on{% endif %}</button>
+                        </form>
+                        {% if store.screen_url %}
+                        <form method="post">
+                            {% csrf_token %}<input type="hidden" name="store" value="{{ store.pk }}"><input type="hidden" name="action" value="off">
+                            <button type="submit" class="btn btn-outline-danger">Switch off</button>
+                        </form>
+                        {% endif %}
+                        {% endif %}
+                    </div>
+                </td>
+            </tr>
+        {% empty %}
+            <tr><td colspan="3" class="text-center text-muted py-4">No active stores.</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div></div></div>
+{% if not can_change %}<p class="text-muted">A manager can switch screens on and off.</p>{% endif %}
+{% endblock %}

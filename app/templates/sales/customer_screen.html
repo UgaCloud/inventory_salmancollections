@@ -1,0 +1,21 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Ready to collect &middot; {{ store.name }}</title>
+<link rel="stylesheet" href="{% static 'assets/css/customer-screen.css' %}">
+</head>
+<body>
+<header>
+    <div><strong>{{ organization.organization_name|default:organization.app_name }}</strong><span>{{ store.name }}</span></div>
+    <div><button type="button" id="start">Start (full screen and sound)</button><time id="clock"></time></div>
+</header>
+<main id="numbers" data-refresh-url="{% url 'customer_screen' store.screen_key %}?part=numbers">
+    {% include 'sales/_customer_screen_numbers.html' %}
+</main>
+<p id="offline" role="status" hidden></p>
+<script src="{% static 'assets/js/customer-screen.js' %}"></script>
+</body>
+</html>

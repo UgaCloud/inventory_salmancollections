@@ -25,12 +25,6 @@
     {% include 'sales/_cashier_queue.html' %}
 </div>
 
-<div class="offcanvas offcanvas-end payment-offcanvas" tabindex="-1" id="payment-panel" aria-labelledby="payment-panel-title">
-    <div class="offcanvas-header border-bottom">
-        <h5 class="offcanvas-title" id="payment-panel-title">Take payment</h5>
-        <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
-    </div>
-    <div class="offcanvas-body" id="payment-panel-body"></div>
-</div>
+{% include 'sales/_payment_offcanvas.html' %}
 <script src="{% static 'assets/js/sales-queue.js' %}"></script>
 {% endblock %}

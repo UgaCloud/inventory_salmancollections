@@ -105,6 +105,9 @@ MENU_MODULE_MAP = {
     'sales_take_payment': 17,
     'sales_dispatch': 18,
     'sales_mark_dispatched': 18,
+    'customer_screens': 18,    # managers switch the links on and off (in the view)
+    'sales_board': 4,          # own sales, or the store's for cashiers, dispatchers, managers
+    # 'customer_screen' is public: the TV is not signed in, the address is the key
     'sales_return_list': 4,
     'sales_return_create': 4,
     'sales_return_delete': 4,

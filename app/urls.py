@@ -34,6 +34,7 @@ from app.views import price_list_views
 from app.views import stock_level_views
 from app.views import notification_views
 from app.views import restock_views
+from app.views import customer_screen_views
 from app.views import sale_flow_views
 from app.views import receipt_views
 from app.views import stock_adjustments
@@ -299,6 +300,9 @@ urlpatterns = [
     path('sales/<int:pk>/take-payment/', sale_flow_views.take_payment_view, name='sales_take_payment'),
     path('sales/dispatch/', sale_flow_views.dispatch_list_view, name='sales_dispatch'),
     path('sales/<int:pk>/dispatch/', sale_flow_views.dispatch_view, name='sales_mark_dispatched'),
+    path('sales/board/', sale_flow_views.board_view, name='sales_board'),
+    path('sales/customer-screens/', customer_screen_views.screens_view, name='customer_screens'),
+    path('screen/<str:key>/', customer_screen_views.screen_view, name='customer_screen'),     # public
     path('stock/reorder/', restock_views.reorder_view, name='restock_reorder'),
     path('stock/request-restock/', restock_views.request_view, name='restock_request'),
     path('stock/restock/snooze/', restock_views.snooze_view, name='restock_snooze'),

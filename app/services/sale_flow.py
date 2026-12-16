@@ -47,6 +47,18 @@ def ready(stores):
             .select_related('customer', 'store', 'recorded_by', 'approved_by').order_by('approved_at', 'created_at'))
 
 
+def dispatched_today(stores):
+    return (Sales.objects.filter(stage=Sales.DISPATCHED, is_cancelled=False, store__in=stores,
+                                 dispatched_at__date=timezone.localdate())
+            .select_related('customer', 'store', 'recorded_by', 'dispatched_by').order_by('-dispatched_at'))
+
+
+def sees_all_sales(user):
+    """On the board: the whole store's sales for those who work on them, else only one's own."""
+    from app.services.restock import is_manager
+    return is_manager(user) or can_take_payment(user) or can_dispatch(user)
+
+
 def with_waiting_time(sales, since='created_at', now=None):
     """
     Each sale with how long it has waited (wait_text, e.g. "12 min") and how

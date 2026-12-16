@@ -10,7 +10,7 @@ requests get JSON back. The same views still work as plain pages.
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
-from django.db.models import Count, Q
+from django.db.models import Count, Q, Sum
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
@@ -158,6 +158,47 @@ def dispatch_list_view(request):
     if request.GET.get('part') == 'queue':
         return render(request, 'sales/_dispatch_queue.html', context)
     return render(request, 'sales/dispatch.html', context)
+
+
+BOARD_DISPATCHED_SHOWN = 20
+
+
+@login_required
+def board_view(request):
+    """Today's sales by stage: awaiting payment, ready to dispatch, dispatched."""
+    stores = user_stores(request.user).order_by('name')
+    chosen = stores.filter(pk=request.GET['store']).first() if request.GET.get('store', '').isdigit() else None
+    within = [chosen] if chosen else stores
+    sees_all = sale_flow.sees_all_sales(request.user)
+
+    def column(sales):
+        sales = sales if sees_all else sales.filter(recorded_by=request.user)
+        totals = sales.aggregate(count=Count('pk'), amount=Sum('total_amount'))
+        return sales.annotate(item_count=ITEM_COUNT), {'count': totals['count'], 'amount': totals['amount'] or 0}
+
+    waiting, waiting_totals = column(sale_flow.awaiting(within))
+    ready, ready_totals = column(sale_flow.ready(within))
+    done, done_totals = column(sale_flow.dispatched_today(within))
+    context = {
+        'columns': [
+            {'key': 'waiting', 'title': 'Awaiting payment', 'empty': 'No one is waiting to pay.',
+             'sales': sale_flow.with_waiting_time(waiting), **waiting_totals},
+            {'key': 'ready', 'title': 'Ready to dispatch', 'empty': 'Nothing to hand over.',
+             'sales': sale_flow.with_waiting_time(ready, since='approved_at'), **ready_totals},
+            {'key': 'done', 'title': 'Dispatched today', 'empty': 'Nothing handed over yet today.',
+             'sales': done[:BOARD_DISPATCHED_SHOWN],
+             'more': max(0, done_totals['count'] - BOARD_DISPATCHED_SHOWN), **done_totals},
+        ],
+        'stores': stores,
+        'chosen': chosen,
+        'own_sales_only': not sees_all,
+        'can_take_payment': sale_flow.can_take_payment(request.user),
+        'can_dispatch': sale_flow.can_dispatch(request.user),
+        'approval_on': sale_flow.approval_on(),
+    }
+    if request.GET.get('part') == 'queue':
+        return render(request, 'sales/_board_columns.html', context)
+    return render(request, 'sales/board.html', context)
 
 
 @login_required
